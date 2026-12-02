@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mock-up: Quill14 inside the tablet</title>
+    <link rel="stylesheet" href="common.css" />
+  </head>
+  <body>
+    <div class="game-backdrop"></div>
+    <div class="mockup-banner">Mock-up</div>
+    <div class="scene-label">Quill14 (/quill) inside the tablet: a Say draft, its split preview and Send</div>
+    <div id="root"></div>
+    <div class="note" style="top: 170px; left: 720px"><b>Quill14</b> &mdash; one draft per scene (the <b>+</b> tab adds one), a channel (Say, Party, Tell, Reply), marker buttons that wrap the selection, and a preview of the chat lines it will send with each line's byte count. Nothing goes out until you press <b>Send</b> or Ctrl+Enter. One window, so no window tabs under the header; Write, Templates, History, Settings and Help are Quill's own tabs.</div>
+    <script src="mock.js"></script>
+    <script>
+      // A short draft: one chunk, so the preview shows 1/1. Every word is in Quill's English word list, so no Spelling row.
+      const Q = { draft: "Scene 1", lines: ["*sets two cups on the counter and smiles*", "\"Evening, both of you. The tea is on the house", "tonight, so sit wherever you like.\""] };
+      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, width: 540, toast: { id: "Quill14", text: "opened" } }, "Quill14", KH.quillBody(Q));
+    </script>
+  </body>
+</html>

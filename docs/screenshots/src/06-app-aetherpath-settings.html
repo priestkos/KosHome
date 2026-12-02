@@ -27,8 +27,14 @@
         `<div class="wrap">Override: favored destinations (ids) <span class="grey">(4th slot needs the Companion app unlock)</span></div>` +
         `<div class="row">${inp(0)}${inp(0)}${inp(0)}${inp(0)}</div>` +
         `<div class="collapsing">&#x25BE; Travel options to price</div>` +
-        ["Plain teleport", "Free destination", "Favored slots", "Return to home point", "Aetheryte tickets", "Estate / apartment teleports", "Teleport to a neighbour, then walk in"].map((l) => chk(true, l)).join("");
-      document.getElementById("root").innerHTML = KH.appPage({ left: 60, top: 30, width: 720 }, "Aetherpath", AP, ["Aetherpath", "Aetherpath settings"], 1);
+        ["Plain teleport", "Free destination", "Favored slots", "Return to home point", "Aetheryte tickets", "Estate / apartment teleports", "Teleport to a neighbour, then walk in"].map((l) => chk(true, l)).join("") +
+        `<div class="wrap" style="margin-top:4px">Aetheryte tickets in your bags <span class="grey">(manual - Aetherpath does not read your inventory)</span></div>` +
+        `<div class="row">${inp(0)}</div>` +
+        `<div class="collapsing">&#x25B8; Display</div>` +
+        `<div class="sep" style="margin-top:6px"></div>` +
+        `<div class="wrap">Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you.</div>`;
+      // Apps/Aetherpath/Windows/ConfigWindow.cs: everything below "Travel options" runs past the page, so ##appBody scrolls.
+      document.getElementById("root").innerHTML = KH.appPage({ left: 60, top: 30, width: 720, bodyThumb: 380 }, "Aetherpath", AP, ["Aetherpath", "Aetherpath settings"], 1);
     </script>
   </body>
 </html>

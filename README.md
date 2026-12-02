@@ -20,11 +20,13 @@ These images are **mock-ups** (HTML rendered to PNG). They are not real in-game 
 | ![Home with every app off mock-up](docs/screenshots/03-home-all-off.png) | **Every app switched off** — Home shows only the hint. |
 | ![KosHome Settings mock-up](docs/screenshots/04-settings.png) | **KosHome Settings** — look, motion and the quick launcher's shortcuts. |
 | ![Calc14 inside the tablet mock-up](docs/screenshots/05-app-calc14.png) | **An app inside the tablet** — Calc14 under the app header. |
-| ![Aetherpath settings tab mock-up](docs/screenshots/06-app-aetherpath-settings.png) | **Window tabs** — Aetherpath's two windows as tabs (tablet resized wider). |
+| ![Aetherpath settings tab mock-up](docs/screenshots/06-app-aetherpath-settings.png) | **Window tabs** — Aetherpath's main and settings windows as tabs; the settings page scrolls (tablet resized wider). |
+| ![Quill14 inside the tablet mock-up](docs/screenshots/07-app-quill14.png) | **Quill14** — a Say draft with marker buttons, the split preview with its byte count, and Send. |
+| ![KeyLock inside the tablet mock-up](docs/screenshots/08-app-keylock.png) | **KeyLock** — Swap, Restore and Status in chat, and whether this character is swapped (tablet resized shorter). |
 
 ### Mock-up video
 
-A short **mock-up** walkthrough (not real gameplay) cross-fades through the same surfaces plus the quick launcher, with captions. The gold **Mock-up** label stays visible for the whole clip.
+A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, the Apps page, Calc14 inside the tablet, KosHome Settings, the quick launcher and Home with every app off, with captions. The gold **Mock-up** label stays visible for the whole clip.
 
 - [mockup-walkthrough.mp4](docs/videos/mockup-walkthrough.mp4) (H.264, 1280×720, ~15 s)
 - [mockup-walkthrough.gif](docs/videos/mockup-walkthrough.gif) (preview)
@@ -48,10 +50,10 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through the same
 - **Home** has a clock card (local time, Eorzea time, "N of 10 running"), the WorldClock14 widget (click a zone to copy
   it for chat; buttons copy all, open the `/tz` converter and its settings) and an icon per app that is switched on. **Apps that are switched off are not
   shown on Home**; when every app is off, Home says "Every app is switched off. Switch them on in Apps (the dock)."
-- **Icons:** click to open the app. A light under the name means its window is open; a dimmed icon with an orange dot
+- **Icons:** click to open the app, or to show it again when it is already open. A light under the name means its window is open; a dimmed icon with an orange dot
   means it is not running (hover says why). Right-click for Open/Close, Settings and Switch off.
 - **Every app opens inside the tablet**, from an icon, a shortcut or its own command: a header with Home (the app stays
-  open), its name and close, plus tabs when it has a settings window. A window that throws stops drawing, with a
+  open), its name and close, plus a tab per window when it has more than one (a main and a settings window). A window that throws stops drawing, with a
   Try again button.
 - **The island** at the top briefly says "<App> opened", "switched on", "switched off" or "couldn't start".
 - **Dock:** Home, Apps (switch, Open/Close and Settings per app) and KosHome Settings.
@@ -91,7 +93,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | --- | --- |
 | `/koshome` | Open or close the tablet |
 | `/aetherpath`, `/ap` | Aetherpath; `cfg`, `config` or `settings` opens its settings |
-| `/calc [expression]` | Calc14; with an expression (`+ - * /`) adds `expression = result` to its history |
+| `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) adds `expression = result` to its history |
 | `/fla` | FrontlineAdvisor; `on`, `off`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
@@ -137,8 +139,10 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 ## Tests
 
-A host xUnit suite (60 tests: settings migration, type allowlist, animation maths, window tracking, no-network scan)
-and eleven app suites from the standalone plugins. All twelve run in CI before the build.
+A host xUnit suite (63 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
+defaults, no-network scan) and eleven app suites from the standalone plugins: xUnit for Calc14 (53), Quill14 (70) and
+Wardrobe14 (10); console checks for FrontlineAdvisor (105), GateAlert (52), KeyLock (65), Nameplate Offset (25),
+VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All twelve run in CI before the build.
 
 ```
 powershell -File tests/run-all.ps1    # 12 test projects

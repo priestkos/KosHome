@@ -207,6 +207,25 @@ body { position: relative; }
 .hist { line-height: var(--line); padding: 2px 0; }
 .hist + .hist { border-top: 1px solid var(--outline-variant); }
 
+/* Stock ImGui widgets the apps draw, in MaterialKos colours: Button = SecondaryContainer, FrameBg =
+   SurfaceContainerHighest, Tab = SurfaceContainer, TabActive = SecondaryContainer, CheckMark = Primary. */
+.appbody { position: relative; overflow: hidden; padding-right: 14px; }
+.appbody .scrollbar { right: 0; }
+.tabbar { display: flex; gap: 4px; height: 21px; margin-bottom: 4px; border-bottom: 1px solid var(--sec-container); }
+.itab { padding: 0 8px; line-height: 21px; border-radius: 6px 6px 0 0; background: #1b2029; white-space: nowrap; }
+.itab.sel { background: var(--sec-container); }
+.itab.trail { margin-left: auto; }
+.ibtn { display: inline-flex; align-items: center; height: var(--frame); padding: 0 8px; border-radius: 6px; background: var(--sec-container); white-space: nowrap; }
+.ibtn.small { height: var(--line); padding: 0 4px; }
+.radio { display: inline-flex; align-items: center; gap: 4px; height: var(--frame); white-space: nowrap; }
+.radio .dot { width: var(--frame); height: var(--frame); border-radius: 50%; background: var(--surface-highest); position: relative; }
+.radio.on .dot::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--primary); }
+.check.inline { display: inline-flex; margin-bottom: 0; white-space: nowrap; }
+.field { display: inline-block; height: var(--frame); line-height: var(--frame); padding: 0 6px; border-radius: 6px; background: var(--surface-highest); white-space: nowrap; overflow: hidden; }
+.field.multi { display: block; height: auto; line-height: var(--line); padding: 4px 6px; margin-bottom: 4px; white-space: normal; }
+.field.hint { color: var(--ink-variant); }
+.ichild { border: 1px solid var(--outline-variant); border-radius: 12px; padding: 8px; margin-bottom: 4px; line-height: var(--line); }
+
 /* ---------------------------------------------------------------- quick launcher (folded tablet) */
 .launcher { position: absolute; padding: 8px; display: flex; align-items: center; gap: 8px; background: rgba(14, 19, 30, 0.85); backdrop-filter: blur(6px); border: 1px solid var(--outline-variant); border-radius: 18px; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
 .launcher img { width: 34px; height: 34px; }

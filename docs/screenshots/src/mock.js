@@ -195,7 +195,43 @@
       <div class="round" style="right:0;top:0;width:22px;height:22px;font-size:12px">&#x2715;</div>
     </div>`;
     const tabRow = tabs ? `<div class="tabs">${tabs.map((t, i) => `<span class="tab${i === active ? " sel" : ""}">${esc(t)}</span>`).join("")}</div><div class="sep"></div>` : "";
-    return tablet({ ...opts, toast: opts.toast }, head + tabRow + body, null); // Page.App: no dock button is active
+    // ##appBody is a child with default flags: content taller than the page gets a scrollbar (opts.bodyThumb = its height).
+    const content = opts.bodyThumb
+      ? `<div class="appbody" style="height:calc(100% - ${tabs ? 56 : 28}px)">${body}<div class="scrollbar" style="top:0;height:${opts.bodyThumb}px"></div></div>`
+      : body;
+    return tablet({ ...opts, toast: opts.toast }, head + tabRow + content, null); // Page.App: no dock button is active
+  }
+
+  // ------------------------------------------------------------ stock ImGui pieces the apps draw (in the KosMos colours)
+  const radio = (on, label) => `<span class="radio${on ? " on" : ""}"><span class="dot"></span>${esc(label)}</span>`;
+  const check = (on, label) => `<span class="check inline${on ? " on" : ""}"><span class="box"></span><span>${esc(label)}</span></span>`;
+  const btn = (label, cls) => `<span class="ibtn${cls ? " " + cls : ""}">${esc(label)}</span>`;
+  const tabbar = (names, sel, trailing) =>
+    `<div class="tabbar">${names.map((n, i) => `<span class="itab${i === sel ? " sel" : ""}">${esc(n)}</span>`).join("")}${trailing ? `<span class="itab trail">${esc(trailing)}</span>` : ""}</div>`;
+  const utf8 = (s) => new TextEncoder().encode(s).length;
+
+  // Apps/Quill14/MainWindow.cs: the Write tab of a Say draft (DrawWrite > DrawDraft). Markers are MarkerPair.Defaults();
+  // one chunk, so no continuation marker; the byte count is the whole line, prefix + space + chunk (Splitter.Bytes).
+  function quillBody(q) {
+    const prefix = "/s"; // Channels.Prefix(Say)
+    const chunk = q.lines.join(" "); // single line breaks become spaces (Splitter.Split)
+    const line = `${prefix} ${chunk}`;
+    return tabbar(["Write", "Templates", "History", "Settings", "Help"], 0) +
+      tabbar([q.draft], 0, "+") +
+      `<div class="row"><span class="field" style="width:140px">${esc(q.draft)}</span>${["Say", "Party", "Tell", "Reply"].map((c) => radio(c === "Say", c)).join("")}</div>` +
+      `<div class="row">${btn("*Action*")}${btn("\"Dialogue\"")}${btn("(OOC)")}${check(false, "Whole post OOC (\u2026)")}</div>` +
+      `<div class="field multi" style="height:150px">${q.lines.map(esc).join("<br>")}</div>` +
+      `<div class="ichild" style="height:150px"><div><span class="disabled">1/1 \u00b7 ${utf8(line)}/470 B</span> ${btn("Copy", "small")}</div><div class="wrap">${esc(chunk)}</div></div>` +
+      `<div class="row">${btn("Send 1 \u2192 " + prefix)}${check(false, "Step mode")}${btn("Save as template")}</div>` +
+      `<div class="row"><span class="field hint" style="flex:1">Quick OOC line (Enter sends)</span>${btn("Send OOC")}</div>` +
+      `<div class="row">${btn("Clear draft", "small")}</div>`;
+  }
+
+  // Apps/KeyLock/Plugin.cs DrawWindow: the wrapped line, this character's state, the command's three actions.
+  function keylockBody(state) {
+    return `<div class="wrap">Moves movement to the arrow keys and takes Space off Jump, so typing can never move you. Restore puts back exactly the binds it replaced.</div>` +
+      `<div class="wrap" style="margin-top:8px">${esc(state)}</div>` +
+      `<div class="row" style="margin-top:8px">${btn("Swap")}${btn("Restore")}${btn("Status in chat")}</div>`;
   }
 
   // Apps/Calc14/CalculatorWindow.cs
@@ -209,5 +245,5 @@
       ${button("", "Clear History").replace('<span class="g"></span>', "")}`;
   }
 
-  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, icon, esc, section, sw, button };
+  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, icon, esc, section, sw, button };
 })();
