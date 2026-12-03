@@ -2,8 +2,8 @@
 
 # KosHome
 
-One home for the PriestKos plugin tools. Eleven former standalone Dalamud plugins live here as **apps** you switch on
-and off from one window, laid out like a tablet: a home screen of app icons on frosted glass.
+One home for the PriestKos plugin tools. Eleven former standalone Dalamud plugins and one app written for it live here
+as **apps** you switch on and off from one window, laid out like a tablet: a home screen of app icons on frosted glass.
 
 `/koshome` · Dalamud API 15 · .NET 10
 
@@ -43,13 +43,14 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head. |
+| Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |
 | VenueLedger | Every venue you know, on one clock. |
 | Wardrobe14 | A cross-collection view of your Penumbra mods. |
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.
-- **Home** has a clock card (local time, Eorzea time, "N of 11 running"), the WorldClock14 widget (click a zone to copy
+- **Home** has a clock card (local time, Eorzea time, "N of 12 running"), the WorldClock14 widget (click a zone to copy
   it for chat; buttons copy all, open the `/tz` converter and its settings) and an icon per app that is switched on. **Apps that are switched off are not
   shown on Home**; when every app is off, Home says "Every app is switched off. Switch them on in Apps (the dock)."
 - **Icons:** click to open the app, or to show it again when it is already open. A light under the name means its window is open; a dimmed icon with an orange dot
@@ -57,7 +58,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 - **Every app opens inside the tablet**, from an icon, a shortcut or its own command: a header with Home (the app stays
   open), its name and close, plus a tab per window when it has more than one (a main and a settings window). A window that throws stops drawing, with a
   Try again button.
-- **The one thing drawn outside the tablet is FrontlineAdvisor's overlay.** During a Frontline match it names the
+- **Two apps draw outside the tablet: FrontlineAdvisor and Ocean Fishing** (below). During a Frontline match FrontlineAdvisor's overlay names the
   Grand Company to focus, docked to the right edge, whether the tablet is open or shut. Three sizes: Minimal (focus
   and match clock), Compact (plus score bars with points per minute and the reason) and Full (plus the threat, your
   posture and a map tip). Locked, it stays put and clicks pass through; unlocked, you drag it. An overlay that throws
@@ -66,6 +67,45 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 - **Dock:** Home, Apps (switch, Open/Close and Settings per app) and KosHome Settings.
 - **Quick launcher:** the arrows at the top left fold the tablet into a bar of shortcuts. A shortcut opens its app and
   unfolds the tablet; a shortcut to an app that is switched off switches it on first.
+
+### Ocean Fishing
+
+A new app (not a former plugin), written from scratch. Read-only: it hooks nothing, writes nothing to the game and
+never acts for you.
+
+- **When it shows** — one setting: *Off*; *On the boat only* (the default: the fishing overlay on the boat, nothing
+  off it); *Always on screen* (the next-voyage card stays up off the boat); *Every N minutes* (the card pops up on the
+  local clock, at :00, :10, :20 … for 10, for 20 seconds by default, and stays up through the 15-minute boarding
+  window). N is 5, 10, 15, 20, 30 or 60. On the boat every choice but Off shows the overlay. Cutscenes and a hidden game
+  UI hide everything; combat and other duties hide the card (a setting, on by default).
+- **Next-voyage card** — departure in local time with a countdown and the boarding window, then for **both** ships the
+  route name, all three stops with their time of day, and a *worth boarding* line: the fabled (five-star) fish this
+  voyage can reach (it bites in a stop's spectral current at that stop's time) and the kind of fish it is best for
+  (the content-bonus kind with the most spectral-current fish across the three stops, at least three, ties all shown).
+  The tags come from the app's data only. On the nine Ruby routes they match the community spreadsheet's route names
+  except one extra (*Squid* next to *Shrimp* on the Shrimp / Hells' Claw route).
+- **Boat overlay** — header: stop *n*/3 with its name and time of day, time left at the stop, the spectral current
+  (time left on a running current, or the length of the next one: 2:00, 3:00 after a stop with no current, plus any
+  time a current lost to the 0:30 cut-off), points, Fisher's Intuition time left while you have it, your current bait
+  with its icon, and the three voyage missions with progress. *Full* adds the fish list with tabs *Spectral*,
+  *Intuition*, *Voyage missions* and *All*: icon, name, stars, bite (! !! !!!), hookset, the best two baits with bite
+  times (or the mooch fish), double/triple-hook yield, times of day when not all, and what Fisher's Intuition needs.
+  Fish your fish guide does not have yet are marked **new**. Between stops it shows the next stop's fish.
+  *Short* is the header only.
+- **Lock** — locked, the overlay is docked to the right edge, clicks pass through and the tab follows the current
+  (Spectral during one, else All); unlocked, drag it (the spot is saved relative to the right edge) and pick tabs.
+- **Departure alarm** (off by default) — N minutes before each departure (default 5), once per departure: a chat line,
+  a toast and optionally one of the game's chat sounds. Per ship: never, every departure, only routes worth boarding,
+  or only routes you tick.
+- **The app window** lists the next twelve departures of both ships with their paths and tags.
+- **Names come from the game** (Item, PlaceName, IKDRoute and mission sheets) in the client's language. The data file
+  `Apps/OceanFishing/Data/ocean-fishing.json` holds item ids only. It is generated outside this repo from the
+  ocean-fishing project's data (the community Ocean Fishing Spreadsheet, Teamcraft bite times, the legacy tracker) and
+  the ids of the game's own sheets, Patch 7.5's Thavnairian coast included.
+- **Settings** also hold the overlay's opacity, *Dock to the right edge*, a preview of the card or a sample boat overlay
+  for placing it (not saved), the *new* marking, the next-stop preview, and an experimental *intuition chain progress*
+  ("2/3" next to each need, from the voyage's catch table; off by default, unverified).
+- If DistantSeas is loaded too, settings says so: you get two overlays; they do not conflict.
 
 ### What it is not meant to do
 
@@ -79,7 +119,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 
 KosHome is one Dalamud plugin. Each app is the old plugin's code under `Apps/<Name>`, built through Dalamud's
 `Create<T>()` so its services are injected as before. KosHome draws the apps' windows inside the tablet, and an app's
-on-screen overlay (only FrontlineAdvisor has one) outside it, every frame.
+on-screen overlay (FrontlineAdvisor's and Ocean Fishing's) outside it, every frame.
 
 ### Moving from the standalone plugins
 
@@ -108,6 +148,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/gatetest [GATE name]` | Fire a test GATE alert |
 | `/keylock` | KeyLock: swap movement to the arrow keys and clear Space from Jump, or restore when swapped; `on`, `off`/`restore`, `status` |
 | `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets) |
+| `/ofish` | Ocean Fishing voyage list; `mode boat\|always\|every [minutes]\|off`, `lock`, `unlock`, `short`, `full`, `alarm [on\|off\|test]`, `probe`, `config` |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |
 | `/pmm` | Wardrobe14; `probe`, `redraw` |
@@ -150,13 +191,15 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 ## Tests
 
-A host xUnit suite (73 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
+A host xUnit suite (75 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
 defaults, version label, no-network scan) and twelve app suites from the standalone plugins: xUnit for Calc14 (53), Quill14 (70) and
 Wardrobe14 (10); console checks for Character Sync (72), FrontlineAdvisor (185), GateAlert (52), KeyLock (65), Nameplate Offset (25),
-VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All thirteen run in CI before the build.
+Ocean Fishing (149: the schedule against route.py for 301 departures per ship, card timing, alarm, worth-boarding tags,
+fish tabs, spectral clock, layout), VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All
+fourteen run in CI before the build.
 
 ```
-powershell -File tests/run-all.ps1    # 13 test projects
+powershell -File tests/run-all.ps1    # 14 test projects
 ```
 
 ## Limits
@@ -166,6 +209,12 @@ powershell -File tests/run-all.ps1    # 13 test projects
   exception.
 - FrontlineAdvisor's match clock (`ContentTimeLeft`, read as seconds) and the `/fla probe` team reading
   (`Character.Battalion`) are not checked in a match yet. Your team is still set by hand with `/fla team`.
+- Ocean Fishing is not verified in game. Its boat reads (route, stop, phase, time left, spectral flag, missions,
+  points, bait, the Fisher's Intuition status, the fish-guide bits) come from FFXIVClientStructs and match what
+  DistantSeas and AutoHook read, but whether the next-stop preview's zone index has already moved while sailing, whether
+  the fish guide's caught bits cover ocean fish, and whose catches the experimental intuition-chain count holds are
+  unchecked: `/ofish probe` prints each raw value to compare with the game. The data lacks a hookset for the 40 fish
+  of the four Patch 7.5 spots (shown as "-") and a bite time for 7 Indigo mooch fish.
 - Home has no scrollbar: in a short tablet, scroll the mouse wheel to reach icons below the edge.
 - Frosted glass is skipped for a window popped out of the game window.
 - Character Sync redirects save files only when it started while no character was logged in (normally with the game).
@@ -182,7 +231,7 @@ MainWindow.cs        the tablet: pages, dock, quick launcher
 SettingsPage.cs      KosHome Settings
 Configuration.cs     tablet settings, switched-off apps, shortcuts
 Host/                app contract, catalog, per-app settings, motion
-Apps/<Name>/         the eleven apps
+Apps/<Name>/         the twelve apps
 Assets/Apps/         app icons
 KosLib/              UI library (git submodule)
 tests/               test suites, run-all.ps1
