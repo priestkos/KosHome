@@ -57,12 +57,18 @@ public sealed class Configuration : IPluginConfiguration
             venue.OpenZone ??= string.Empty;
             venue.CloseZone ??= string.Empty;
 
-            // A district typed by hand ("lavender") is folded onto the canonical name so /li can build.
+            // A district typed by hand ("lavender") is folded onto the canonical name so /li can build;
+            // anything that is not exactly a district or a known alias is cleared rather than guessed.
             var district = Districts.Match(venue.District);
             venue.District = district ?? string.Empty;
 
-            venue.Ward = Math.Max(0, Math.Min(30, venue.Ward));
-            venue.Plot = Math.Max(0, Math.Min(60, venue.Plot));
+            // An out-of-range ward or plot is unknown, not the nearest valid one: clamping 99 to 30 built a
+            // travel command for a plot nobody named.
+            if (venue.Ward is < 0 or > Districts.MaxWard) venue.Ward = 0;
+            if (venue.Plot is < 0 or > Districts.MaxPlot) venue.Plot = 0;
+
+            // Only the seven day bits mean anything.
+            venue.Days &= Weekdays.All;
         }
 
         Venues = Venues.Where(v => v is not null).ToList();

@@ -41,6 +41,13 @@ internal static class Program
         ExportPaths();
         ConfigRepair();
         InvariantSweep();
+        OpeningDays();
+        FallBackNight();
+        TodayBar();
+        BoardCaching();
+        ClockWords();
+        AddressRepair();
+        NoteBreaks();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0
@@ -654,8 +661,8 @@ internal static class Program
         Eq(config.Venues[0].Id, "same", "the first holder of an id keeps it");
         Eq(config.Venues[1].District, Districts.LavenderBeds, "a hand-typed district folds onto the canonical name");
         Eq(config.Venues[2].District, string.Empty, "an unknown district is cleared");
-        Eq(config.Venues[1].Ward, 30, "ward clamps to 30");
-        Eq(config.Venues[1].Plot, 0, "a negative plot clamps to unset");
+        Eq(config.Venues[1].Ward, 0, "an out-of-range ward (99) is cleared, not clamped to 30");
+        Eq(config.Venues[1].Plot, 0, "a negative plot is cleared");
         Eq(config.Venues[1].Notes, string.Empty, "null text becomes empty");
         Eq(config.Venues[1].OpenZone, string.Empty, "null zone becomes system");
         Eq(config.SelectedId, "same", "a dangling selection moves to the first venue");
@@ -719,8 +726,8 @@ internal static class Program
         Ok(text.Contains("(6h)", StringComparison.Ordinal), "length in the hours line");
         Ok(text.Contains("Website   https://jade.example", StringComparison.Ordinal), "website line");
         Ok(text.Contains("Discord   https://discord.gg/jade", StringComparison.Ordinal), "discord line");
-        Ok(text.Contains("Notes     Live music from 21:00. No cover charge.", StringComparison.Ordinal),
-            "notes are folded onto one line");
+        Ok(text.Contains("Notes     Live music from 21:00. / No cover charge.", StringComparison.Ordinal),
+            "notes are folded onto one line, each break shown as ' / '");
 
         // The export must stay one field per line: a note's own newline may not start a new line.
         var warningLines = text.Split('\n').Count(line => line.Contains("No cover charge", StringComparison.Ordinal));
@@ -875,5 +882,304 @@ internal static class Program
 
         Eq(mismatched, 0, "ledger list text from the board row matches the old per-venue recompute (" + compared + " compared)");
         Console.WriteLine("  ledger-list old/new comparisons: " + compared);
+    }
+
+    // ------------------------------------------------------------------ opening days (V1)
+
+    private static readonly TimeZoneInfo Ny = ZoneBook.Resolve("America/New_York");
+
+    private static Venue EtVenue(string name, int days, string open = "22:00", string close = "02:00") => new()
+    {
+        Name = name,
+        OpenTime = open,
+        CloseTime = close,
+        OpenZone = "America/New_York",
+        CloseZone = "America/New_York",
+        Days = days,
+    };
+
+    private static DateTimeOffset Et(int y, int mo, int d, int h, int mi = 0) =>
+        ZoneBook.AtLocal(new DateTime(y, mo, d, h, mi, 0), Ny);
+
+    private static void OpeningDays()
+    {
+        Section("opening days");
+
+        Eq(new Venue().Days, Weekdays.All, "a venue with no saved days opens every day");
+        Eq(Weekdays.Describe(Weekdays.All), "every day", "all seven days read 'every day'");
+        Eq(Weekdays.Describe(Weekdays.Bit(DayOfWeek.Friday)), "Fri", "one day");
+        Eq(Weekdays.Describe(Weekdays.Bit(DayOfWeek.Friday) | Weekdays.Bit(DayOfWeek.Saturday)), "Fri, Sat", "two days");
+        Eq(Weekdays.Describe(Weekdays.All & ~Weekdays.Bit(DayOfWeek.Saturday) & ~Weekdays.Bit(DayOfWeek.Sunday)), "Mon-Fri", "a run collapses");
+        Eq(Weekdays.Describe(Weekdays.Bit(DayOfWeek.Friday) | Weekdays.Bit(DayOfWeek.Saturday) | Weekdays.Bit(DayOfWeek.Sunday)),
+            "Fri-Sun", "Sunday sorts last");
+        Eq(Weekdays.Describe(0), "no days", "no days");
+        Eq(Weekdays.Bit(DayOfWeek.Sunday), 1, "Sunday is bit 0 (DayOfWeek order)");
+
+        var friday = EtVenue("Friday Club", Weekdays.Bit(DayOfWeek.Friday));
+
+        // Tue 10 Nov 2026, 20:00 IST = 14:30Z. Old code: open every day, so "opens tonight". New: next Friday ET.
+        var tuesday = new DateTimeOffset(2026, 11, 10, 14, 30, 0, TimeSpan.Zero);
+        var tue = Scheduler.Status(friday, tuesday);
+        Eq(tue.State, VenueState.Closed, "a Friday-only venue is closed on Tuesday");
+        Eq(tue.Session?.Opens, new DateTimeOffset(2026, 11, 14, 3, 0, 0, TimeSpan.Zero), "next opening is Fri 13 Nov 22:00 EST");
+        Eq(ClockText.Humanize(tue.Remaining), "3d 12h", "opens in 3d 12h");
+
+        var istBoard = Board.Build(new List<Venue> { friday }, "Asia/Kolkata", tuesday, true);
+        Eq(istBoard.OpenNow, 0, "the IST board shows it closed on Tuesday");
+        Eq(istBoard.Rows[0].StatusText, "closed - opens Sat 14 Nov at 08:30 (in 3d 12h)",
+            "seen from IST the Friday ET session opens Saturday morning");
+        Eq(istBoard.Rows[0].Segments.Count, 0, "nothing on Tuesday's Today bar");
+
+        // Friday 22:00 ET session runs into Saturday ET and is Saturday morning in IST - still Friday's session.
+        var satEarly = Et(2026, 11, 14, 1); // Sat 01:00 EST
+        var sat = Scheduler.Status(friday, satEarly);
+        Eq(sat.State, VenueState.Open, "Sat 01:00 ET is inside Friday's session");
+        Eq(ClockText.Humanize(sat.Remaining), "1h 0m", "closes at 02:00 ET");
+        Ok(Board.Build(new List<Venue> { friday }, "Asia/Kolkata", satEarly, true).Rows[0].IsOpen,
+            "the IST board (Sat 11:30 IST) shows Friday's ET session open");
+        Eq(Scheduler.Status(friday, Et(2026, 11, 14, 23)).State, VenueState.Closed, "Saturday 23:00 ET is closed");
+
+        var twoWeeks = Scheduler.Sessions(friday, tuesday, 1, 14);
+        Eq(twoWeeks.Count, 2, "two Fridays in fifteen days");
+        Ok(twoWeeks.All(s => TimeZoneInfo.ConvertTime(s.Opens, Ny).DayOfWeek == DayOfWeek.Friday),
+            "every session opens on a Friday in the venue's zone");
+
+        // Week boundary: Saturday-only runs into Sunday, Sunday-only runs into Monday.
+        var saturday = EtVenue("Saturday Club", Weekdays.Bit(DayOfWeek.Saturday));
+        Eq(Scheduler.Status(saturday, Et(2026, 11, 15, 1)).State, VenueState.Open, "Sat session is open at Sun 01:00 ET");
+        Eq(Scheduler.Status(saturday, Et(2026, 11, 15, 22, 30)).State, VenueState.Closed, "Sunday 22:30 ET is closed");
+        var sunday = EtVenue("Sunday Club", Weekdays.Bit(DayOfWeek.Sunday));
+        Eq(Scheduler.Status(sunday, Et(2026, 11, 14, 22, 30)).State, VenueState.Closed, "Sunday-only is closed Saturday night");
+        Eq(Scheduler.Status(sunday, Et(2026, 11, 15, 22, 30)).State, VenueState.Open, "Sunday-only is open Sunday night");
+        Eq(Scheduler.Status(sunday, Et(2026, 11, 16, 1)).State, VenueState.Open, "Sunday's session runs into Monday 01:00");
+        var mon = Scheduler.Status(sunday, Et(2026, 11, 16, 3));
+        Eq(mon.State, VenueState.Closed, "Monday 03:00 is closed");
+        Eq(mon.Session?.Opens, Et(2026, 11, 22, 22), "next opening is the following Sunday");
+
+        // DST: a Saturday-only ET venue across the fall-back night (Sat 31 Oct -> Sun 1 Nov 2026) and the next week.
+        var halloween = EtVenue("Late Saturday", Weekdays.Bit(DayOfWeek.Saturday), "20:00", "01:30");
+        var dstWeek = Scheduler.Sessions(halloween, new DateTimeOffset(2026, 10, 31, 12, 0, 0, TimeSpan.Zero), 1, 8);
+        Eq(dstWeek.Count, 2, "two Saturdays in the window across the change");
+        Eq(dstWeek[0].Opens, new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), "Sat 31 Oct 20:00 EDT = 00:00Z");
+        Eq(dstWeek[1].Opens, new DateTimeOffset(2026, 11, 8, 1, 0, 0, TimeSpan.Zero), "Sat 7 Nov 20:00 EST = 01:00Z");
+        Eq(ClockText.Length(dstWeek[1].Length), "5h 30m", "an ordinary Saturday is 5h 30m");
+        Ok(dstWeek.All(s => TimeZoneInfo.ConvertTime(s.Opens, Ny).DayOfWeek == DayOfWeek.Saturday),
+            "both open on Saturday ET even though the offset changed");
+
+        // Spring-forward Saturday (13 Mar 2027): closing 02:00 falls in the gap and is nudged, the day is still Saturday.
+        var spring = Scheduler.Sessions(saturday, Et(2027, 3, 12, 12), 0, 3);
+        Eq(spring.Count, 1, "one Saturday session in the spring window");
+        Ok(spring.Count == 1 && TimeZoneInfo.ConvertTime(spring[0].Opens, Ny).DayOfWeek == DayOfWeek.Saturday &&
+           spring[0].Closes > spring[0].Opens, "spring-forward Saturday opens Saturday ET and has a length");
+
+        // No days at all is an honest unknown, not open every day.
+        var none = EtVenue("Never", 0);
+        Eq(Scheduler.Status(none, tuesday).State, VenueState.Unknown, "no opening days is unknown");
+        Eq(Scheduler.Sessions(none, tuesday).Count, 0, "no opening days yields no sessions");
+
+        // Export and /venue list carry the days.
+        var exportBoard = Board.Build(new List<Venue> { friday, JstVenue() }, "Asia/Kolkata", tuesday, true);
+        var export = Exporter.Build(exportBoard, new ExportOptions());
+        Ok(export.Contains("Days      Fri (ET)", StringComparison.Ordinal), "export names the Friday-only days in the venue zone");
+        Ok(export.Contains("Days      every day", StringComparison.Ordinal), "export says every day for an every-day venue");
+        Eq(Board.ListLine(exportBoard.Rows[0]),
+            "Friday Club - 08:30-12:30 IST (closed - opens Sat 14 Nov at 08:30 (in 3d 12h)) - Fri (ET)", "/venue list line names the days");
+        Ok(Board.ListLine(exportBoard.Rows[1]).EndsWith(" - every day", StringComparison.Ordinal), "/venue list says every day");
+
+        // Repair keeps only the seven day bits.
+        var junk = new Configuration { Venues = new List<Venue> { new() { Days = -1 }, new() { Days = 0x100 | Weekdays.Bit(DayOfWeek.Monday) } } };
+        junk.Normalize();
+        Eq(junk.Venues[0].Days, Weekdays.All, "a negative day mask reads as every day");
+        Eq(junk.Venues[1].Days, Weekdays.Bit(DayOfWeek.Monday), "stray high bits are dropped");
+
+        var copied = friday.Copy();
+        Eq(copied.Days, friday.Days, "duplicate keeps the days");
+    }
+
+    // ------------------------------------------------------------------ fall-back night (V2)
+
+    private static void FallBackNight()
+    {
+        Section("fall-back night");
+
+        // 20:00-01:30 ET opening Sat 31 Oct 2026: 01:30 happens twice; the board (AtLocal) and the scheduler
+        // (ToInstant) must read it the same way - the first (EDT) occurrence, i.e. the usual 5h 30m.
+        var venue = EtVenue("Late Night", Weekdays.All, "20:00", "01:30");
+        var session = Scheduler.Sessions(venue, new DateTimeOffset(2026, 10, 31, 12, 0, 0, TimeSpan.Zero), 0, 2)
+            .First(s => s.Opens == new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
+        Eq(session.Closes, new DateTimeOffset(2026, 11, 1, 5, 30, 0, TimeSpan.Zero), "closes at the first 01:30 (05:30Z)");
+        Eq(ClockText.Length(session.Length), "5h 30m", "the fall-back night session is 5h 30m, not 6h 30m");
+
+        var mismatches = 0;
+        foreach (var (zoneId, date) in new[] { ("America/New_York", new DateTime(2026, 11, 1)), ("Europe/London", new DateTime(2026, 10, 25)),
+                     ("Australia/Sydney", new DateTime(2027, 4, 4)), ("Australia/Lord_Howe", new DateTime(2027, 4, 4)) })
+        {
+            var zone = ZoneBook.Resolve(zoneId);
+            for (var minute = 0; minute < 24 * 60; minute++)
+            {
+                var wall = date.AddMinutes(minute);
+                if (zone.IsInvalidTime(wall)) continue;
+                if (Scheduler.ToInstant(wall, zone, out _) != ZoneBook.AtLocal(wall, zone)) mismatches++;
+            }
+        }
+
+        Eq(mismatches, 0, "ToInstant and AtLocal agree on every minute of four fall-back days");
+    }
+
+    // ------------------------------------------------------------------ today bar (V3)
+
+    private static void TodayBar()
+    {
+        Section("today bar colour");
+
+        // 20:12 JST on the JST board: yesterday's 00:00-02:00 tail and tonight's 20:00-24:00 are both on the bar.
+        var board = Board.Build(new List<Venue> { JstVenue() }, "Asia/Tokyo", Now, true);
+        var row = board.Rows[0];
+        Eq(row.Segments.Count, 2, "two segments on the JST bar");
+        var live = row.Segments.Where(s => Board.SegmentLive(s, board.Now)).ToList();
+        Eq(live.Count, 1, "only one segment takes the open colour");
+        Ok(live.Count == 1 && live[0].Start == new DateTimeOffset(2026, 10, 27, 11, 0, 0, TimeSpan.Zero),
+            "the live one is tonight's 20:00 session, the one containing now");
+
+        // Same board before tonight's session: the venue is closed, nothing is live.
+        var noon = new DateTimeOffset(2026, 10, 27, 3, 0, 0, TimeSpan.Zero);
+        var closedBoard = Board.Build(new List<Venue> { JstVenue() }, "Asia/Tokyo", noon, true);
+        Ok(closedBoard.Rows[0].Segments.All(s => !Board.SegmentLive(s, noon)), "closed: no segment is live");
+
+        // 01:00 JST: the early segment holds now, tonight's has not started.
+        var oneAm = new DateTimeOffset(2026, 10, 26, 16, 0, 0, TimeSpan.Zero);
+        var earlyBoard = Board.Build(new List<Venue> { JstVenue() }, "Asia/Tokyo", oneAm, true);
+        var earlyRow = earlyBoard.Rows[0];
+        Ok(earlyRow.IsOpen, "open at 01:00 JST");
+        Eq(earlyRow.Segments.Count(s => Board.SegmentLive(s, oneAm)), 1, "only the 00:00-02:00 piece is live at 01:00");
+        Ok(!Board.SegmentLive(earlyRow.Segments[^1], oneAm), "tonight's not-yet-started piece stays grey");
+    }
+
+    // ------------------------------------------------------------------ caching (V5)
+
+    private static void BoardCaching()
+    {
+        Section("board cache");
+
+        var venues = new List<Venue> { JstVenue(), EtVenue("Friday Club", Weekdays.Bit(DayOfWeek.Friday)) };
+        var cache = new BoardCache();
+        var t = Now;
+
+        var first = cache.Get(venues, "Asia/Kolkata", t, true, 1);
+        var sameSecond = cache.Get(venues, "Asia/Kolkata", t.AddMilliseconds(900), true, 1);
+        Ok(ReferenceEquals(first, sameSecond), "within the same second the board is reused");
+        Eq(cache.Builds, 1, "one build for two frames in one second");
+
+        var sorted = cache.Sorted();
+        Ok(ReferenceEquals(sorted, cache.Sorted()), "the sorted rows are reused");
+        var options = new ExportOptions();
+        var text = cache.Export(options);
+        Ok(ReferenceEquals(text, cache.Export(new ExportOptions())), "the export text is reused for the same options");
+        Eq(text, Exporter.Build(first, options), "the cached export is the real export");
+        Ok(!ReferenceEquals(text, cache.Export(new ExportOptions { IncludeNotes = false })), "other export options rebuild the text");
+
+        cache.Get(venues, "Asia/Kolkata", t.AddSeconds(1), true, 1);
+        Eq(cache.Builds, 2, "the next second rebuilds");
+        cache.Get(venues, "Asia/Kolkata", t.AddSeconds(1), true, 2);
+        Eq(cache.Builds, 3, "an edit (new version) rebuilds at once");
+        cache.Get(venues, "Asia/Tokyo", t.AddSeconds(1), true, 2);
+        Eq(cache.Builds, 4, "a new board zone rebuilds");
+        cache.Get(venues, "Asia/Tokyo", t.AddSeconds(1), false, 2);
+        Eq(cache.Builds, 5, "switching 12/24-hour rebuilds");
+        var current = cache.Get(venues, "Asia/Tokyo", t.AddSeconds(1), false, 2);
+        Eq(cache.Builds, 5, "and then holds");
+        Ok(!ReferenceEquals(current, first), "a rebuilt board is a new board");
+
+        // The cached order is the order the Board tab used to compute every frame.
+        var oldOrder = current.Rows.OrderByDescending(r => r.IsOpen)
+            .ThenBy(r => r.Status.Session?.Opens ?? DateTimeOffset.MaxValue).Select(r => r.Venue.Id);
+        Ok(cache.Sorted().Select(r => r.Venue.Id).SequenceEqual(oldOrder), "cached order equals the old per-frame sort");
+    }
+
+    // ------------------------------------------------------------------ clock words (V6)
+
+    private static void ClockWords()
+    {
+        Section("clock words");
+
+        foreach (var (text, minutes) in new (string, int)[]
+                 {
+                     ("8 p.m.", 1200), ("8p.m.", 1200), ("8:30 p.m.", 1230), ("12 a.m.", 0), ("7.05 a.m.", 425),
+                     ("noon", 720), ("Noon", 720), ("midnight", 0), ("MIDNIGHT", 0), ("12:30 am", 30),
+                 })
+        {
+            var ok = ClockText.TryParse(text, out var got, out var error);
+            Ok(ok, $"\"{text}\" should parse ({error})");
+            if (ok) Eq(got, minutes, $"\"{text}\" minutes");
+        }
+
+        Ok(ClockText.TryParse("24:00", out var end, out _, allowEndOfDay: true) && end == 1440, "24:00 is end of day as a closing time");
+        Ok(ClockText.TryParse("2400", out var packedEnd, out _, allowEndOfDay: true) && packedEnd == 1440, "2400 too");
+        Ok(!ClockText.TryParse("24:00", out _, out _), "24:00 is still refused as an opening time");
+        Ok(!ClockText.TryParse("24:30", out _, out _, allowEndOfDay: true), "24:30 is never a time");
+        Ok(!ClockText.TryParse("13 p.m.", out _, out _), "13 p.m. is refused");
+
+        var late = JstVenue("20:00", "24:00");
+        Ok(Scheduler.TryReadHours(late, out _, out var close, out _, out _, out var lateError), "24:00 closing reads (" + lateError + ")");
+        Eq(close, 1440, "closing 24:00 = 1440");
+        Ok(Scheduler.Sessions(late, Now).All(s => Math.Abs(s.Length.TotalHours - 4) < 0.001), "20:00-24:00 is 4 hours");
+        Ok(!Scheduler.TryReadHours(JstVenue("24:00", "02:00"), out _, out _, out _, out _, out var openError) &&
+           openError.StartsWith("Opening time", StringComparison.Ordinal), "24:00 opening is refused with the field named");
+    }
+
+    // ------------------------------------------------------------------ address repair (V8)
+
+    private static void AddressRepair()
+    {
+        Section("address repair");
+
+        Ok(Districts.Match("s") is null, "'s' is not Lavender Beds");
+        Ok(Districts.Match("Ishgard") is null, "a city is not silently turned into a district");
+        Ok(Districts.Match("lav") is null, "a fragment no longer guesses");
+        Ok(Districts.Match("Beds") is null, "an inner word no longer guesses");
+        Eq(Districts.Match(" the lavender beds "), Districts.LavenderBeds, "full name with article, any case");
+        Eq(Districts.Match("Lavender Beds"), Districts.LavenderBeds, "full name");
+        Eq(Districts.Match("goblet"), Districts.Goblet, "Lifestream keyword alias");
+        Eq(Districts.Match("THE MIST"), Districts.Mist, "article alias");
+        Eq(Districts.Match("the empyreum"), Districts.Empyreum, "article alias for Empyreum");
+
+        var config = new Configuration
+        {
+            Venues = new List<Venue>
+            {
+                new() { District = "s", Ward = 31, Plot = 61, World = "Mateus" },
+                new() { District = "Mist", Ward = 30, Plot = 60 },
+                new() { District = "mist", Ward = 0, Plot = 5 },
+            },
+        };
+        config.Normalize();
+        Eq(config.Venues[0].District, string.Empty, "'s' is cleared");
+        Eq(config.Venues[0].Ward, 0, "ward 31 is cleared");
+        Eq(config.Venues[0].Plot, 0, "plot 61 is cleared");
+        Eq(config.Venues[1].Ward, 30, "ward 30 is kept");
+        Eq(config.Venues[1].Plot, 60, "plot 60 is kept");
+        Eq(Travel.Command(config.Venues[1]), "/li mist 30 60", "a valid address still builds");
+        Ok(config.Venues.Take(1).All(v => Travel.Command(v) is null), "a repaired bad address builds no command");
+
+        Ok(Travel.Command(new Venue { District = Districts.Mist, Ward = 31, Plot = 5 }) is null, "ward 31 never builds a command");
+        Ok(Travel.Command(new Venue { District = Districts.Mist, Ward = 5, Plot = 61 }) is null, "plot 61 never builds a command");
+    }
+
+    // ------------------------------------------------------------------ note line breaks (V9)
+
+    private static void NoteBreaks()
+    {
+        Section("note line breaks");
+
+        var venue = JstVenue();
+        venue.Notes = "one\r\ntwo\nthree\rfour";
+        var text = Exporter.Build(Board.Build(new List<Venue> { venue }, "Asia/Tokyo", Now, true), new ExportOptions());
+        Ok(text.Contains("Notes     one / two / three / four", StringComparison.Ordinal), "CRLF, LF and CR all read ' / '");
+        Eq(text.Count(c => c == '\r'), Environment.NewLine == "\r\n" ? text.Count(c => c == '\n') : 0,
+            "no stray carriage return survives in the export");
+
+        venue.Notes = "a\n\n\nb";
+        var gaps = Exporter.Build(Board.Build(new List<Venue> { venue }, "Asia/Tokyo", Now, true), new ExportOptions());
+        Ok(gaps.Contains("Notes     a / b", StringComparison.Ordinal), "blank lines do not stack separators");
     }
 }
