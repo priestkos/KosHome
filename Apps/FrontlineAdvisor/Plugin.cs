@@ -13,7 +13,7 @@ namespace KosHome.Apps.FrontlineAdvisor;
 // Namespace-scoped so it wins over KosHome.MainWindow (outer namespaces bind before file-level usings).
 using MainWindow = KosHome.Apps.FrontlineAdvisor.Windows.MainWindow;
 
-public sealed class Plugin : IKosApp
+public sealed class Plugin : IKosApp, IKosOverlay
 {
     public string Name => "Frontline Advisor";
 
@@ -27,7 +27,9 @@ public sealed class Plugin : IKosApp
     private readonly IChatGui chatGui;
     private readonly IPluginLog log;
     private readonly IDtrBar dtrBar;
+    private readonly IObjectTable objectTable;
     private readonly Notifier notifier;
+    private readonly Overlay overlay;
 
     private readonly Configuration configuration;
     private readonly MatchTracker tracker = new();
@@ -50,6 +52,7 @@ public sealed class Plugin : IKosApp
         IChatGui chatGui,
         IToastGui toastGui,
         IDtrBar dtrBar,
+        IObjectTable objectTable,
         IPluginLog log)
     {
         this.pluginInterface = pluginInterface;
@@ -58,12 +61,14 @@ public sealed class Plugin : IKosApp
         this.framework = framework;
         this.chatGui = chatGui;
         this.dtrBar = dtrBar;
+        this.objectTable = objectTable;
         this.log = log;
 
         configuration = AppConfig.Load<Configuration>(pluginInterface, "FrontlineAdvisor");
         configuration.Normalize();
 
         notifier = new Notifier(chatGui, toastGui, log);
+        overlay = new Overlay(this, pluginInterface);
         mainWindow = new MainWindow(this);
         configWindow = new ConfigWindow(this);
 
@@ -72,7 +77,7 @@ public sealed class Plugin : IKosApp
 
         commandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Frontline Advisor. /fla opens the window; on|off, team <mael|adder|flame|auto>, map <name|auto>, dump, test, config.",
+            HelpMessage = "Frontline Advisor. /fla opens the details window; on|off, overlay [on|off|lock|unlock|minimal|compact|full], team <mael|adder|flame|auto>, map <name|auto>, probe, dump, test, config.",
         });
 
         framework.Update += OnFrameworkUpdate;
@@ -108,6 +113,11 @@ public sealed class Plugin : IKosApp
     }
 
     internal void OpenConfig() => configWindow.IsOpen = true;
+
+    internal Overlay Overlay => overlay;
+
+    /// <summary>Called by KosHome every frame, tablet open or shut.</summary>
+    public void DrawOverlay() => overlay.Draw();
 
     internal void FireTestNotice() => FireTest();
 
@@ -154,7 +164,7 @@ public sealed class Plugin : IKosApp
             lastReadUtc = now;
 
             var sample = ScoreSample.Of(now, snapshot.Maelstrom, snapshot.TwinAdder, snapshot.ImmortalFlames);
-            var notices = tracker.Observe(sample, map, configuration.ToNotificationSettings());
+            var notices = tracker.Observe(sample, map, configuration.ToNotificationSettings(), snapshot.TimeLeftMinutes);
 
             if (configuration.Enabled)
             {
@@ -279,6 +289,14 @@ public sealed class Plugin : IKosApp
                 Dump();
                 return;
 
+            case "probe":
+                Probe();
+                return;
+
+            case "overlay":
+                SetOverlay(rest);
+                return;
+
             case "test":
                 FireTest();
                 return;
@@ -290,7 +308,7 @@ public sealed class Plugin : IKosApp
                 return;
 
             default:
-                MainInfo("Frontline Advisor: /fla (window) | on | off | team <mael|adder|flame|auto> | map <name|auto> | dump | test | config");
+                MainInfo("Frontline Advisor: /fla (details) | on | off | overlay [on|off|lock|unlock|minimal|compact|full] | team <mael|adder|flame|auto> | map <name|auto> | probe | dump | test | config");
                 return;
         }
     }
@@ -362,14 +380,53 @@ public sealed class Plugin : IKosApp
 
         log.Information(
             $"[FrontlineAdvisor] dump territory={clientState.TerritoryType} dutyId={live.DutyId} " +
-            $"contentTimeMax={live.ContentTimeMax} director=0x{ptr:X} rawOk={live.Ok} " +
+            $"contentTimeMax={live.ContentTimeMax} clockRaw={live.TimeLeftRaw:0.0} director=0x{ptr:X} rawOk={live.Ok} " +
             $"raw=[{live.Maelstrom},{live.TwinAdder},{live.ImmortalFlames}] bh={live.BattleHigh} " +
             $"map={(activeMap?.Display ?? "none")} note={live.Note ?? "-"}");
 
         MainInfo(
             $"dump: IsPvP={clientState.IsPvP} territory={clientState.TerritoryType} dutyId={live.DutyId} " +
-            $"timeMax={live.ContentTimeMax} ok={live.Ok} scores=[{live.Maelstrom}/{live.TwinAdder}/{live.ImmortalFlames}] " +
+            $"timeMax={live.ContentTimeMax} clock={Advisor.FormatClock(live.TimeLeftMinutes)} ok={live.Ok} scores=[{live.Maelstrom}/{live.TwinAdder}/{live.ImmortalFlames}] " +
             $"map={(activeMap?.Display ?? "none")}");
+    }
+
+    private void SetOverlay(string value)
+    {
+        switch (value.ToLowerInvariant())
+        {
+            case "":
+                MainInfo($"Overlay {(configuration.OverlayEnabled ? "on" : "off")}, {(configuration.OverlayLocked ? "locked" : "unlocked")}, {configuration.OverlayDetail}. It shows only during a Frontline match.");
+                return;
+            case "on": configuration.OverlayEnabled = true; break;
+            case "off": configuration.OverlayEnabled = false; break;
+            case "lock": configuration.OverlayLocked = true; break;
+            case "unlock": configuration.OverlayLocked = false; break;
+            case "minimal": configuration.OverlayDetail = OverlayDetail.Minimal; break;
+            case "compact": configuration.OverlayDetail = OverlayDetail.Compact; break;
+            case "full": configuration.OverlayDetail = OverlayDetail.Full; break;
+            default:
+                MainInfo("Use: /fla overlay on | off | lock | unlock | minimal | compact | full");
+                return;
+        }
+
+        SaveConfiguration();
+        MainInfo($"Overlay {(configuration.OverlayEnabled ? "on" : "off")}, {(configuration.OverlayLocked ? "locked" : "unlocked")}, {configuration.OverlayDetail}.");
+    }
+
+    /// <summary>Read-only lines for the two unverified reads: the match clock and the Battalion team candidate.</summary>
+    private void Probe()
+    {
+        try
+        {
+            var line = FrontlineReader.Probe(objectTable);
+            log.Information("[FrontlineAdvisor] probe " + line);
+            MainInfo("probe: " + line + ". Compare clockRaw with the game's match timer.");
+        }
+        catch (Exception ex)
+        {
+            log.Error(ex, "[FrontlineAdvisor] probe failed");
+            MainInfo("probe failed; the reason is in /xllog.");
+        }
     }
 
     private void FireTest()
@@ -377,7 +434,7 @@ public sealed class Plugin : IKosApp
         var sample = new Notice(
             NoticeKind.LeadChange,
             GrandCompanyTeam.Maelstrom,
-            "Maelstrom takes the lead on 1,240 (60 clear of Twin Adder), up from Immortal Flames. New target: Maelstrom \u2014 deny their income, do not fight the team below you.",
+            "Maelstrom takes the lead on 1,240, 60 clear of Adders. Focus Maelstrom.",
             Urgent: true);
 
         notifier.Emit(sample, configuration);
@@ -425,5 +482,6 @@ public sealed class Plugin : IKosApp
         windowSystem.RemoveAllWindows();
         mainWindow.Dispose();
         configWindow.Dispose();
+        overlay.Dispose();
     }
 }

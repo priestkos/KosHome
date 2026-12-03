@@ -40,6 +40,24 @@ public sealed class ConfigWindow : Window, IDisposable
         changed |= Checkbox("Enabled", config.Enabled, v => config.Enabled = v, "Master switch. Off reads and shows, but says nothing.");
 
         ImGui.Spacing();
+        Section("Overlay");
+        changed |= Checkbox("Show the overlay in Frontline", config.OverlayEnabled, v => config.OverlayEnabled = v, "Who to focus, docked to the right edge. Only during a Frontline match.");
+        changed |= DetailCombo(config);
+        changed |= Checkbox("Locked", config.OverlayLocked, v => config.OverlayLocked = v, "Locked: it stays put and clicks pass through it. Unlocked: drag it where you want it.");
+        changed |= SliderFloat("Background opacity", config.OverlayOpacity, 0f, 1f, v => config.OverlayOpacity = v);
+        if (ImGui.Button("Dock to the right edge"))
+        {
+            config.OverlayRightGap = OverlayLayout.DefaultRightGap;
+            config.OverlayTopFraction = OverlayLayout.DefaultTopFraction;
+            changed = true;
+        }
+
+        var preview = plugin.Overlay.Preview;
+        if (ImGui.Checkbox("Preview with sample scores", ref preview)) plugin.Overlay.Preview = preview;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Shows the overlay outside a match so you can place it. Not saved.");
+
+        ImGui.Spacing();
         Section("Announce");
         changed |= Checkbox("Lead change", config.AnnounceLeadChange, v => config.AnnounceLeadChange = v, "The explicit ask: someone else has the most points now.");
         changed |= Checkbox("First lead", config.AnnounceFirstLead, v => config.AnnounceFirstLead = v, "Name whoever grabs the lead first.");
@@ -81,7 +99,7 @@ public sealed class ConfigWindow : Window, IDisposable
         ImGui.Separator();
         using (ImRaii.PushColor(ImGuiCol.Text, TextDim))
         {
-            ImGui.TextWrapped("/fla on | off | team | map | dump | test.  Frontline Advisor reads the game's own score board; it hooks nothing and writes nothing back.");
+            ImGui.TextWrapped("/fla on | off | overlay | team | map | probe | dump | test.  Frontline Advisor reads the game's own score board; it hooks nothing and writes nothing back.");
         }
     }
 
@@ -94,6 +112,25 @@ public sealed class ConfigWindow : Window, IDisposable
             ImGui.SetTooltip(tooltip);
 
         return value != local;
+    }
+
+    private static readonly string[] DetailNames = ["Minimal: focus team and time left", "Compact: plus scores and the reason", "Full: plus threat, your posture and a map tip"];
+
+    private static bool DetailCombo(Configuration config)
+    {
+        var current = (int)config.OverlayDetail;
+        ImGui.SetNextItemWidth(-1);
+        if (!ImGui.Combo("##fa_detail", ref current, DetailNames, DetailNames.Length)) return false;
+        config.OverlayDetail = (OverlayDetail)current;
+        return true;
+    }
+
+    private static bool SliderFloat(string label, float value, float min, float max, Action<float> set)
+    {
+        var local = value;
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat(label, ref local, min, max, "%.2f")) set(local);
+        return Math.Abs(value - local) > float.Epsilon;
     }
 
     private static bool SliderInt(string label, int value, int min, int max, Action<int> set)

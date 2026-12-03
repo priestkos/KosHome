@@ -70,8 +70,29 @@ public sealed class KosHomePlugin : IDalamudPlugin
     /// <summary>The apps' windows open and close by command even while the tablet is shut, so they are watched every frame.</summary>
     private void OnDraw()
     {
+        DrawOverlays(); // first, so the tablet draws over an overlay rather than under it
         mainWindow.TrackAppWindows();
         windowSystem.Draw();
+    }
+
+    /// <summary>On-screen overlays live outside the tablet. One that throws is logged once and hidden until its app restarts,
+    /// so a drawing bug cannot flood the log every frame.</summary>
+    private void DrawOverlays()
+    {
+        foreach (var app in Apps)
+        {
+            if (app.Instance is not IKosOverlay overlay || app.OverlayFaulted)
+                continue;
+            try
+            {
+                overlay.DrawOverlay();
+            }
+            catch (Exception ex)
+            {
+                app.OverlayFaulted = true;
+                Log.Error(ex, "{App} overlay threw; hidden until the app is switched off and on", app.Info.Id);
+            }
+        }
     }
 
     internal void SetEnabled(AppSlot app, bool on)
@@ -93,6 +114,7 @@ public sealed class KosHomePlugin : IDalamudPlugin
             return;
         }
 
+        app.OverlayFaulted = false;
         app.Instance = app.Info.Create(PluginInterface); // Create logs the exception and returns null on failure
         app.Status = app.Instance is null ? "Failed to start; the reason is in /xllog." : null;
         if (app.Instance is not null)
@@ -150,4 +172,7 @@ internal sealed class AppSlot(AppInfo info)
     public IKosApp? Instance { get; set; }
 
     public string? Status { get; set; }
+
+    /// <summary>The app's overlay threw once; it stays hidden until the app starts again.</summary>
+    public bool OverlayFaulted { get; set; }
 }

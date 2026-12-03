@@ -24,6 +24,7 @@ internal static class Program
         Sections.AdvisorSection();
         Sections.TrackerSection();
         Sections.FullMatch();
+        Sections.ReworkSection();
 
         Console.WriteLine();
         Console.WriteLine($"  {passed} passed, {failed} failed");
@@ -73,7 +74,7 @@ internal static class Program
             Console.WriteLine("MapCatalog");
             Equal(MapCatalog.Maps.Count, 5, "five Frontline maps");
             Equal(MapCatalog.ByDutyId(127)?.Campaign, "Secure", "duty 127 is Secure");
-            Equal(MapCatalog.ByDutyId(130)?.Target, 2000, "Seize target is 2,000");
+            Equal(MapCatalog.ByDutyId(130)?.Target, 700, "Seize target is 700 data (eorzea-weather + kobutachan, 2026-12-03)");
             Equal(MapCatalog.ByDutyId(180)?.Campaign, "Shatter", "duty 180 is Shatter");
             Equal(MapCatalog.ByDutyId(701)?.Target, 1400, "Onsal target is 1,400");
             Equal(MapCatalog.ByDutyId(1080)?.Campaign, "Triumph", "duty 1080 is Triumph");
@@ -319,7 +320,7 @@ internal static class Program
                 notices.AddRange(tracker5.Observe(At(t, 2300, 100, 50), map, settings));
             Check(!notices.Any(n => n.Kind == NoticeKind.WinImminent), "win-close does not repeat");
 
-            // A baseline tie then a leader reads "up from a tie"; FirstLead never fired, so the lead change carries it.
+            // A baseline tie then a leader: FirstLead never fired, so the lead change carries it.
             var trackerBaseTie = new MatchTracker();
             notices = new List<Notice>();
             notices.AddRange(trackerBaseTie.Observe(At(0, 100, 100, 10), map, settings));
@@ -327,7 +328,7 @@ internal static class Program
             Check(!notices.Any(), "a tied baseline announces nothing");
             notices.AddRange(trackerBaseTie.Observe(At(30, 150, 100, 10), map, settings));
             var fromTie = notices.FirstOrDefault(n => n.Kind == NoticeKind.LeadChange);
-            Contains(fromTie?.Message ?? string.Empty, "up from a tie", "first leader after a tied baseline");
+            Contains(fromTie?.Message ?? string.Empty, "takes the lead", "first leader after a tied baseline");
 
             // A disabled announcement stays silent.
             var quiet = settings with { AnnounceLeadChange = false };
@@ -392,6 +393,100 @@ internal static class Program
             Check(changes.Any(n => n.Team == GrandCompanyTeam.Maelstrom), "the Maelstrom answer was called");
             Check(notices.Any(n => n.Kind == NoticeKind.WinImminent), "somebody closing on 1,400 was flagged");
             Check(tracker.Latest is not null && tracker.Latest.Standings.Count == 3, "the final analysis carries all three teams");
+
+            // Notices are one short line each (user decision 2026-12-03).
+            Check(notices.Count > 0, "the match produced notices to measure");
+            Check(notices.All(n => !n.Message.Contains('\n')), "every notice is a single line");
+            var longest = notices.Max(n => n.Message.Length);
+            Check(longest <= 100, $"every notice is 100 characters or fewer (longest {longest})");
+        }
+
+        internal static void ReworkSection()
+        {
+            Console.WriteLine("Rework: clock-aware focus, short calls, overlay layout");
+            var secure = MapCatalog.ByName("Secure");
+
+            // Twin Adder +120/min from 500, Maelstrom flat on 900: Adders end the ramp on 680 and need ~14.3 min to 2,400.
+            var surge = Ramp(0, 90, 3, 900, 500, 300, 0, 120, 0);
+            var plenty = Analyzer.Analyze(surge[^1], surge, secure, 90, 20);
+            Equal(plenty.FocusTarget, GrandCompanyTeam.TwinAdder, "20 min left: the team that reaches the target in time is the focus");
+            Equal(plenty.Basis, FocusBasis.ReachesTarget, "20 min left: basis is reaching the target");
+
+            var five = Analyzer.Analyze(surge[^1], surge, secure, 90, 5);
+            Equal(five.Basis, FocusBasis.AheadAtTimeout, "5 min left: nobody reaches 2,400, so the call is who is ahead at time-out");
+            Equal(five.FocusTarget, GrandCompanyTeam.TwinAdder, "5 min left: Adders (~1,280) finish ahead of Maelstrom (900)");
+            Equal(five.ProjectedAtEnd![GrandCompanyTeam.TwinAdder], 1280, "projection is score + rate x time left");
+
+            var one = Analyzer.Analyze(surge[^1], surge, secure, 90, 1);
+            Equal(one.FocusTarget, GrandCompanyTeam.Maelstrom, "1 min left: Adders (~800) cannot catch Maelstrom (900)");
+            Equal(one.Basis, FocusBasis.AheadAtTimeout, "1 min left: still decided by the time-out projection");
+
+            var noClock = Analyzer.Analyze(surge[^1], surge, secure, 90);
+            Equal(noClock.FocusTarget, GrandCompanyTeam.TwinAdder, "no clock reading: earliest to the target, as before");
+            Equal(noClock.TimeLeftMinutes, null, "no clock reading is carried as null");
+            Equal(noClock.ProjectedAtEnd, null, "no clock reading means no projection");
+
+            Equal(Analyzer.Analyze(surge[^1], surge, secure, 90, -1).TimeLeftMinutes, null, "a negative clock is no reading");
+            Equal(Analyzer.Analyze(surge[^1], surge, secure, 90, double.NaN).TimeLeftMinutes, null, "a NaN clock is no reading");
+            Equal(Analyzer.Analyze(surge[^1], surge, secure, 90, 0).TimeLeftMinutes, null, "a zero clock is no reading");
+
+            // Projected dead heat (Adders 850 +100/min, 30 s left -> 900 = Maelstrom 900): name the leader, not a coin flip.
+            var heat = Ramp(0, 90, 3, 900, 700, 300, 0, 100, 0);
+            var dh = Analyzer.Analyze(heat[^1], heat, secure, 90, 0.5);
+            Equal(dh.FocusTarget, GrandCompanyTeam.Maelstrom, "projected dead heat falls back to the score leader");
+            Equal(dh.Basis, FocusBasis.Leader, "projected dead heat: basis is the leader");
+
+            // Short calls.
+            var c20 = Advisor.Short(plenty, null);
+            Equal(c20.Focus, GrandCompanyTeam.TwinAdder, "short call names the focus team");
+            Equal(c20.FocusLine, "TWIN ADDER", "focus line is the team name in capitals");
+            Contains(c20.Reason, "first to 2,400", "reason says who reaches the target first");
+            Contains(c20.ThreatLine ?? string.Empty, "surging", "threat line names the surge");
+            Equal(c20.PostureLine, null, "no posture line without a known team");
+            Contains(Advisor.Short(five, null).Reason, "ahead at time-out", "time-out reason");
+            Contains(Advisor.Short(dh, null).Reason, "leads by 50", "leader reason carries the gap");
+            Contains(Advisor.Short(plenty, GrandCompanyTeam.ImmortalFlames).PostureLine ?? string.Empty, "3rd", "posture line with a known team");
+
+            var tie = new List<ScoreSample> { At(0, 300, 300, 100), At(60, 300, 300, 100) };
+            var ct = Advisor.Short(Analyzer.Analyze(tie[^1], tie, secure, 90, 10), null);
+            Equal(ct.Focus, null, "a dead tie names no focus team");
+            Equal(ct.FocusLine, "NO CLEAR TARGET", "a dead tie says so");
+
+            // Every overlay line stays short across the states above, with every team as "you".
+            var states = new[] { plenty, five, one, noClock, dh };
+            var lines = new List<string>();
+            foreach (var st in states)
+            foreach (var me in new GrandCompanyTeam?[] { null, GrandCompanyTeam.Maelstrom, GrandCompanyTeam.TwinAdder, GrandCompanyTeam.ImmortalFlames })
+            {
+                var c = Advisor.Short(st, me);
+                Check(c.FocusLine.Length <= 16, $"focus line fits ({c.FocusLine})");
+                Check(c.Reason.Length <= 40, $"reason fits in 40 ({c.Reason})");
+                if (c.ThreatLine is not null) lines.Add(c.ThreatLine);
+                if (c.PostureLine is not null) lines.Add(c.PostureLine);
+            }
+            var longestLine = lines.Max(l => l.Length);
+            Check(longestLine <= 60, $"threat and posture lines fit in 60 (longest {longestLine})");
+            Check(MapCatalog.Maps.All(m => m.Tip.Length is > 0 and <= 40), "every map has a tip of 40 characters or fewer");
+
+            // Match clock.
+            Equal(Advisor.FormatClock(12 + 5 / 60.0), "12:05", "clock formats minutes and seconds");
+            Equal(Advisor.FormatClock(0.5), "0:30", "clock under a minute");
+            Equal(Advisor.FormatClock(null), "--:--", "clock without a reading");
+            Equal(Advisor.FormatClock(-1), "--:--", "negative clock reads as no reading");
+
+            // Overlay layout: docked to the right edge, kept on screen, round-trips through the stored form.
+            var (x, y) = OverlayLayout.TopLeft(0, 0, 1920, 1080, 240, 200, 16, 0.28f);
+            Check(Math.Abs(x - 1664) < 0.01 && Math.Abs(y - 302.4) < 0.01, $"docked 16 px from the right edge, 28% down (got {x:0.0},{y:0.0})");
+            var (gap, frac) = OverlayLayout.FromTopLeft(0, 0, 1920, 1080, 240, x, y);
+            Check(Math.Abs(gap - 16) < 0.01 && Math.Abs(frac - 0.28f) < 0.001, "stored position round-trips");
+            var (ox, oy) = OverlayLayout.TopLeft(100, 50, 1920, 1080, 240, 200, 16, 0.28f);
+            Check(Math.Abs(ox - 1764) < 0.01 && Math.Abs(oy - 352.4) < 0.01, "a screen not at the origin is honoured");
+            var (_, lowY) = OverlayLayout.TopLeft(0, 0, 1920, 1080, 240, 200, 16, 0.95f);
+            Equal(lowY, 880f, "a window too low is pulled back on screen");
+            var (bigX, _) = OverlayLayout.TopLeft(0, 0, 1920, 1080, 3000, 200, 16, 0.28f);
+            Equal(bigX, 0f, "a window wider than the screen keeps its left edge visible");
+            var (offGap, _) = OverlayLayout.FromTopLeft(0, 0, 1920, 1080, 240, 1800, 300);
+            Equal(offGap, 0f, "dragged past the right edge stores a zero gap");
         }
     }
 }

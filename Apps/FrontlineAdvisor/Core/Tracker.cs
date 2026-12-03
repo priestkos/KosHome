@@ -81,7 +81,7 @@ public sealed class MatchTracker
     public void ClearLatest() => Latest = null;
 
     /// <summary>Record one reading and return anything that should be announced.</summary>
-    public List<Notice> Observe(ScoreSample sample, FrontlineMap? map, NotificationSettings settings)
+    public List<Notice> Observe(ScoreSample sample, FrontlineMap? map, NotificationSettings settings, double? timeLeftMinutes = null)
     {
         if (history.Count == 0) startUtc = sample.TimeUtc;
 
@@ -91,7 +91,7 @@ public sealed class MatchTracker
         var keepFrom = sample.TimeUtc.AddSeconds(-Math.Max(settings.RateWindowSeconds * 5, 600));
         history.RemoveAll(s => s.TimeUtc < keepFrom);
 
-        var analysis = Analyzer.Analyze(sample, history, map, settings.RateWindowSeconds);
+        var analysis = Analyzer.Analyze(sample, history, map, settings.RateWindowSeconds, timeLeftMinutes);
         Latest = analysis;
 
         var notices = new List<Notice>();
@@ -115,7 +115,7 @@ public sealed class MatchTracker
                 notices.Add(new Notice(
                     NoticeKind.FirstLead,
                     analysis.Leader,
-                    $"{analysis.Leader.Value.Name()} takes the first lead on {lead.Score:N0}. Focus {analysis.Leader.Value.Name()} \u2014 deny their objectives, and never chase them back to their platform.",
+                    $"{analysis.Leader.Value.Name()} takes the first lead on {lead.Score:N0}. Focus {analysis.Leader.Value.Name()}.",
                     Urgent: false));
             }
 
@@ -142,12 +142,11 @@ public sealed class MatchTracker
                 var lead = now.Standings[0];
                 var second = now.Standings[1];
                 var gap = lead.Score - second.Score;
-                var from = lastAnnouncedLeader is null ? "a tie" : lastAnnouncedLeader.Value.Name();
                 lastAnnouncedLeader = now.Leader;
                 outp.Add(new Notice(
                     NoticeKind.LeadChange,
                     now.Leader,
-                    $"{now.Leader.Value.Name()} takes the lead on {lead.Score:N0} ({gap:N0} clear of {second.Team.Name()}), up from {from}. New target: {now.Leader.Value.Name()} \u2014 deny their income, do not fight the team below you.",
+                    $"{now.Leader.Value.Name()} takes the lead on {lead.Score:N0}, {gap:N0} clear of {second.Team.Brief()}. Focus {now.Leader.Value.Name()}.",
                     Urgent: true));
             }
         }
@@ -159,9 +158,9 @@ public sealed class MatchTracker
             var rate = now.Standings.First(s => s.Team == t).PerMinute;
             if (rate >= settings.SurgeRatePerMinute && TryCooldown(NoticeKind.EmergingThreat, t, nowUtc, settings.ThreatCooldownSeconds))
             {
-                var msg = $"{t.Name()} is surging (+{rate:0}/min) and is the danger in the next few minutes.";
+                var msg = $"{t.Name()} surging, +{rate:0}/min.";
                 if (now.EtaCatchLeaderMinutes.TryGetValue(t, out var eta) && eta is not null && now.Leader is not null)
-                    msg += $" They overtake {now.Leader.Value.Name()} in about {Advisor.FormatMinutes(eta.Value)}.";
+                    msg = $"{t.Name()} surging, +{rate:0}/min; overtakes {now.Leader.Value.Brief()} in ~{Advisor.FormatMinutes(eta.Value)}.";
                 outp.Add(new Notice(NoticeKind.EmergingThreat, t, msg, Urgent: false));
             }
         }
@@ -178,13 +177,13 @@ public sealed class MatchTracker
                 if (remaining > settings.WinImminentMargin) continue;
 
                 winImminentFired.Add(team);
-                var distance = remaining <= 0
-                    ? $"at the win ({now.Map.Target:N0} on {now.Map.Campaign})"
-                    : $"{remaining:N0} from the win ({now.Map.Target:N0} on {now.Map.Campaign})";
+                var message = remaining <= 0
+                    ? $"{team.Name()} is at the win ({now.Map.Target:N0})."
+                    : $"{team.Name()} is {remaining:N0} from the win. Break their objective.";
                 outp.Add(new Notice(
                     NoticeKind.WinImminent,
                     team,
-                    $"{team.Name()} is {distance}. Interrupt their objective now \u2014 one ranged hit breaks a channel.",
+                    message,
                     Urgent: true));
             }
         }

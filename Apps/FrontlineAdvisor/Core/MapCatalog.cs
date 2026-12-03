@@ -6,7 +6,8 @@ namespace KosHome.Apps.FrontlineAdvisor.Core;
 
 /// <summary>
 /// A Frontline map: the content row that identifies it, its campaign name and its win target.
-/// Targets are the patch 7.5-era numbers from the Frontline guide. Verify the HUD if a PvP patch moves them.
+/// Targets checked 2026-12-03 against eorzea-weather.com/en/pvp and the kobutachan Frontline cheat sheet
+/// (Seize is 700 data, not the 2,000 the imported code carried). The in-game Campaign Info panel is the final word.
 /// </summary>
 public sealed record FrontlineMap(uint DutyId, string Zone, string Campaign, int Target)
 {
@@ -25,6 +26,17 @@ public sealed record FrontlineMap(uint DutyId, string Zone, string Campaign, int
             "Claims, not kills: a claimed ovoo cannot be stolen. B/A/S pay 50/100/200 over 30s. Put one player on the ovoo and screen outward - a single ranged hit breaks an enemy claim.",
         "Triumph" =>
             "One player per field; extra bodies do not help; any enemy inside blocks capture. Snow ~16:00 blocks the gully crossroads; auroras ~9:00 raise ranks and fill everyone's Limit Break - hold it.",
+        _ => string.Empty,
+    };
+
+    /// <summary>One short line for the overlay's Full view: the single thing that matters most on this map.</summary>
+    public string Tip => Campaign switch
+    {
+        "Secure" => "Hold 4+ nodes; fight on the ramps.",
+        "Seize" => "Win the fight, then channel.",
+        "Shatter" => "Pre-position on the ice forecast.",
+        "Danshig Naadam" => "Claims, not kills; one on the ovoo.",
+        "Triumph" => "One per field; hold LB for auroras.",
         _ => string.Empty,
     };
 
@@ -50,7 +62,7 @@ public static class MapCatalog
     public static readonly IReadOnlyList<FrontlineMap> Maps =
     [
         new FrontlineMap(127, "The Borderland Ruins", "Secure", 2400),
-        new FrontlineMap(130, "Seal Rock", "Seize", 2000),
+        new FrontlineMap(130, "Seal Rock", "Seize", 700),
         new FrontlineMap(180, "The Fields of Glory", "Shatter", 1600),
         new FrontlineMap(701, "Onsal Hakair", "Danshig Naadam", 1400),
         new FrontlineMap(1080, "Worqor Chirteh", "Triumph", 1400),

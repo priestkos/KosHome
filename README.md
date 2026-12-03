@@ -37,7 +37,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 |---|---|
 | Aetherpath | Prices every way to get where you're going, and where your free and favored slots earn the most gil. |
 | Calc14 | A fast, pretty calculator. |
-| FrontlineAdvisor | Who is winning, who to hit, who is about to matter. |
+| FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
 | Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head. |
@@ -55,6 +55,11 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 - **Every app opens inside the tablet**, from an icon, a shortcut or its own command: a header with Home (the app stays
   open), its name and close, plus a tab per window when it has more than one (a main and a settings window). A window that throws stops drawing, with a
   Try again button.
+- **The one thing drawn outside the tablet is FrontlineAdvisor's overlay.** During a Frontline match it names the
+  Grand Company to focus, docked to the right edge, whether the tablet is open or shut. Three sizes: Minimal (focus
+  and match clock), Compact (plus score bars with points per minute and the reason) and Full (plus the threat, your
+  posture and a map tip). Locked, it stays put and clicks pass through; unlocked, you drag it. An overlay that throws
+  is logged once and hidden until its app is switched off and on.
 - **The island** at the top briefly says "<App> opened", "switched on", "switched off" or "couldn't start".
 - **Dock:** Home, Apps (switch, Open/Close and Settings per app) and KosHome Settings.
 - **Quick launcher:** the arrows at the top left fold the tablet into a bar of shortcuts. A shortcut opens its app and
@@ -71,7 +76,8 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 ## How it works
 
 KosHome is one Dalamud plugin. Each app is the old plugin's code under `Apps/<Name>`, built through Dalamud's
-`Create<T>()` so its services are injected as before. KosHome draws the apps' windows inside the tablet.
+`Create<T>()` so its services are injected as before. KosHome draws the apps' windows inside the tablet, and an app's
+on-screen overlay (only FrontlineAdvisor has one) outside it, every frame.
 
 ### Moving from the standalone plugins
 
@@ -94,7 +100,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/koshome` | Open or close the tablet |
 | `/aetherpath`, `/ap` | Aetherpath; `cfg`, `config` or `settings` opens its settings |
 | `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) adds `expression = result` to its history |
-| `/fla` | FrontlineAdvisor; `on`, `off`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `dump`, `test`, `config` |
+| `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
 | `/keylock` | KeyLock: swap movement to the arrow keys and clear Space from Jump, or restore when swapped; `on`, `off`/`restore`, `status` |
@@ -141,7 +147,7 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 A host xUnit suite (63 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
 defaults, no-network scan) and eleven app suites from the standalone plugins: xUnit for Calc14 (53), Quill14 (70) and
-Wardrobe14 (10); console checks for FrontlineAdvisor (105), GateAlert (52), KeyLock (65), Nameplate Offset (25),
+Wardrobe14 (10); console checks for FrontlineAdvisor (185), GateAlert (52), KeyLock (65), Nameplate Offset (25),
 VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All twelve run in CI before the build.
 
 ```
@@ -151,7 +157,10 @@ powershell -File tests/run-all.ps1    # 12 test projects
 ## Limits
 
 - Not verified in game for this README; the media are mock-ups drawn from the code.
-- App windows show only inside the tablet: closing or folding the tablet closes them.
+- App windows show only inside the tablet: closing or folding the tablet closes them. FrontlineAdvisor's overlay is the
+  exception.
+- FrontlineAdvisor's match clock (`ContentTimeLeft`, read as seconds) and the `/fla probe` team reading
+  (`Character.Battalion`) are not checked in a match yet. Your team is still set by hand with `/fla team`.
 - Home has no scrollbar: in a short tablet, scroll the mouse wheel to reach icons below the edge.
 - Frosted glass is skipped for a window popped out of the game window.
 - The no-network test scans KosHome.dll only, not the bundled Penumbra and Glamourer API libraries.

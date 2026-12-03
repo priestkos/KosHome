@@ -22,6 +22,22 @@ public sealed record ScoreSample(DateTime TimeUtc, int Maelstrom, int TwinAdder,
 /// <summary>A team's standing plus its recent scoring rate, in points per minute.</summary>
 public sealed record TeamRate(GrandCompanyTeam Team, int Score, double PerMinute);
 
+/// <summary>Why the focus target was chosen.</summary>
+public enum FocusBasis
+{
+    /// <summary>No target: nobody leads and nobody is on course for anything.</summary>
+    None,
+
+    /// <summary>On course to reach the map's target first (inside the time left, when the time is known).</summary>
+    ReachesTarget,
+
+    /// <summary>Nobody reaches the target in time; this team is projected to be ahead when the clock runs out.</summary>
+    AheadAtTimeout,
+
+    /// <summary>The plain score leader (no map target or no measurable rate yet).</summary>
+    Leader,
+}
+
 /// <summary>The whole picture at one instant.</summary>
 public sealed record MatchAnalysis(
     DateTime TimeUtc,
@@ -34,7 +50,10 @@ public sealed record MatchAnalysis(
     FrontlineMap? Map,
     IReadOnlyDictionary<GrandCompanyTeam, int> ToWin,
     IReadOnlyDictionary<GrandCompanyTeam, double?> EtaWinMinutes,
-    IReadOnlyDictionary<GrandCompanyTeam, double?> EtaCatchLeaderMinutes)
+    IReadOnlyDictionary<GrandCompanyTeam, double?> EtaCatchLeaderMinutes,
+    double? TimeLeftMinutes = null,
+    FocusBasis Basis = FocusBasis.None,
+    IReadOnlyDictionary<GrandCompanyTeam, int>? ProjectedAtEnd = null)
 {
     public TeamRate Row(GrandCompanyTeam team) => Standings.First(s => s.Team == team);
 
@@ -60,8 +79,12 @@ public static class Analyzer
         ScoreSample current,
         IReadOnlyList<ScoreSample> history,
         FrontlineMap? map,
-        double windowSeconds)
+        double windowSeconds,
+        double? timeLeftMinutes = null)
     {
+        // A non-positive or non-finite clock is no reading, not "the match is over".
+        if (timeLeftMinutes is { } tl && (double.IsNaN(tl) || double.IsInfinity(tl) || tl <= 0)) timeLeftMinutes = null;
+
         var rate = new Dictionary<GrandCompanyTeam, double>();
         foreach (var team in Teams.All)
             rate[team] = SlopePerMinute(history, team, current.TimeUtc, windowSeconds);
@@ -107,19 +130,49 @@ public static class Analyzer
                 : null;
         }
 
-        // The imminent winner is whoever reaches the target first; the leader stands in when there is no map.
+        // Where each team lands when the clock runs out, at its current rate (never below zero).
+        Dictionary<GrandCompanyTeam, int>? projected = null;
+        if (timeLeftMinutes is { } left)
+        {
+            projected = new Dictionary<GrandCompanyTeam, int>();
+            foreach (var team in Teams.All)
+                projected[team] = (int)Math.Max(0, Math.Round(current[team] + rate[team] * left));
+        }
+
+        // The imminent winner is whoever reaches the target first. With a known clock only a team that gets there in
+        // time counts; otherwise the team projected to be ahead at time-out wins; the leader stands in last.
         GrandCompanyTeam? imminent = null;
+        var basis = FocusBasis.None;
         if (map is not null)
         {
             var candidates = Teams.All
-                .Where(t => etaWin[t] is not null)
+                .Where(t => etaWin[t] is not null && (timeLeftMinutes is null || etaWin[t]!.Value <= timeLeftMinutes.Value))
                 .OrderBy(t => etaWin[t]!.Value)
                 .ThenByDescending(t => current[t])
                 .ToList();
-            if (candidates.Count > 0) imminent = candidates[0];
+            if (candidates.Count > 0)
+            {
+                imminent = candidates[0];
+                basis = FocusBasis.ReachesTarget;
+            }
         }
 
-        imminent ??= leader;
+        if (imminent is null && projected is not null && Teams.All.Any(t => rate[t] >= 1.0))
+        {
+            var ordered = Teams.All.OrderByDescending(t => projected[t]).ThenByDescending(t => current[t]).ToList();
+            // A projected dead heat names nobody: the call would flip on every poll.
+            if (projected[ordered[0]] > projected[ordered[1]])
+            {
+                imminent = ordered[0];
+                basis = FocusBasis.AheadAtTimeout;
+            }
+        }
+
+        if (imminent is null && leader is not null)
+        {
+            imminent = leader;
+            basis = FocusBasis.Leader;
+        }
 
         return new MatchAnalysis(
             current.TimeUtc,
@@ -132,7 +185,10 @@ public static class Analyzer
             Map: map,
             ToWin: toWin,
             EtaWinMinutes: etaWin,
-            EtaCatchLeaderMinutes: etaCatch);
+            EtaCatchLeaderMinutes: etaCatch,
+            TimeLeftMinutes: timeLeftMinutes,
+            Basis: basis,
+            ProjectedAtEnd: projected);
     }
 
     /// <summary>

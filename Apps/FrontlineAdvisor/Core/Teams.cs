@@ -37,6 +37,15 @@ public static class Teams
         _ => "?",
     };
 
+    /// <summary>Title-case short name for running text: "Maelstrom", "Adders", "Flames".</summary>
+    public static string Brief(this GrandCompanyTeam team) => team switch
+    {
+        GrandCompanyTeam.Maelstrom => "Maelstrom",
+        GrandCompanyTeam.TwinAdder => "Adders",
+        GrandCompanyTeam.ImmortalFlames => "Flames",
+        _ => "?",
+    };
+
     /// <summary>The Grand Company's colour as 0..1 RGB, matching how the company appears in game.</summary>
     public static (float R, float G, float B) Colour(this GrandCompanyTeam team) => team switch
     {

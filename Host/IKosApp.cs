@@ -19,6 +19,14 @@ public interface IKosApp : IDisposable
     IReadOnlyList<IWindow> Windows { get; }
 }
 
+/// <summary>An app that draws on the game screen outside the tablet (the Frontline overlay). KosHome calls it every frame
+/// from its own draw handler, whether the tablet is open or shut; the app decides whether anything shows. It must leave
+/// the ImGui stack balanced even when it throws (End in a finally), because the host only catches and logs.</summary>
+public interface IKosOverlay
+{
+    void DrawOverlay();
+}
+
 /// <summary>An app that lives on the home screen as a widget instead of an icon (see <see cref="AppInfo.Widget"/>).
 /// Drawn inside KosHome's window, in a glass card the host provides.</summary>
 public interface IKosWidget

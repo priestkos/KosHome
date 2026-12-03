@@ -49,6 +49,23 @@ public sealed class Configuration : IPluginConfiguration
     // ---- display ----
     public bool ShowDtrBar { get; set; } = true;
 
+    // ---- on-screen overlay (shown only during a Frontline match) ----
+    public bool OverlayEnabled { get; set; } = true;
+
+    public OverlayDetail OverlayDetail { get; set; } = OverlayDetail.Compact;
+
+    /// <summary>Locked: docked and click-through. Unlocked: drag it where you want it.</summary>
+    public bool OverlayLocked { get; set; } = true;
+
+    /// <summary>Pixels between the overlay and the screen's right edge.</summary>
+    public float OverlayRightGap { get; set; } = OverlayLayout.DefaultRightGap;
+
+    /// <summary>Overlay top edge as a fraction of the screen height.</summary>
+    public float OverlayTopFraction { get; set; } = OverlayLayout.DefaultTopFraction;
+
+    /// <summary>Background opacity, 0 (text only) to 1.</summary>
+    public float OverlayOpacity { get; set; } = 0.75f;
+
     public NotificationSettings ToNotificationSettings() => new(
         AnnounceLeadChange,
         AnnounceFirstLead,
@@ -78,5 +95,10 @@ public sealed class Configuration : IPluginConfiguration
             LocalTeam = "auto";
 
         MapOverride ??= "auto";
+
+        if (!Enum.IsDefined(OverlayDetail)) OverlayDetail = OverlayDetail.Compact;
+        OverlayRightGap = float.IsFinite(OverlayRightGap) ? Math.Clamp(OverlayRightGap, 0f, 4000f) : OverlayLayout.DefaultRightGap;
+        OverlayTopFraction = float.IsFinite(OverlayTopFraction) ? Math.Clamp(OverlayTopFraction, 0f, 1f) : OverlayLayout.DefaultTopFraction;
+        OverlayOpacity = float.IsFinite(OverlayOpacity) ? Math.Clamp(OverlayOpacity, 0f, 1f) : 0.75f;
     }
 }

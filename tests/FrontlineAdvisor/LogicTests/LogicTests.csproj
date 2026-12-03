@@ -20,6 +20,7 @@
     <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\Analysis.cs" />
     <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\Advisor.cs" />
     <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\Tracker.cs" />
+    <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\OverlayLayout.cs" />
   </ItemGroup>
 
 </Project>

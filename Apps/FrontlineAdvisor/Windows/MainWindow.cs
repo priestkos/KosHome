@@ -62,7 +62,7 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGui.Spacing();
         using (ImRaii.PushColor(ImGuiCol.Text, TextDim))
-            ImGui.TextUnformatted($"{map.Display}  \u00b7  win at {map.Target:N0}");
+            ImGui.TextUnformatted($"{map.Display}  \u00b7  win at {map.Target:N0}  \u00b7  {Advisor.FormatClock(analysis.TimeLeftMinutes)} left");
 
         ImGui.Spacing();
         using (ImRaii.PushColor(ImGuiCol.Text, TextMain))
@@ -111,9 +111,9 @@ public sealed class MainWindow : Window, IDisposable
         using (ImRaii.PushColor(ImGuiCol.Text, TextDim))
         {
             ImGui.Spacing();
-            ImGui.TextWrapped("Queue for Frontline and the board fills in on its own. The scoreboard, the focus call and the lead-change notifications all start with the first reading.");
+            ImGui.TextWrapped("The overlay and this board fill in on their own once a match starts.");
             ImGui.Spacing();
-            ImGui.TextWrapped("Set your own Grand Company with /fla team mael | adder | flame for sharper 1st/2nd/3rd advice. If the board ever looks wrong, /fla dump prints what the plugin is reading.");
+            ImGui.TextWrapped("/fla team mael | adder | flame adds your 1st/2nd/3rd posture. /fla dump shows what is being read.");
         }
 
         ImGui.Spacing();
