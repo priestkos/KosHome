@@ -97,6 +97,16 @@ internal static class OffsetRules
     }
 
     /// <summary>
+    ///     An object still listed this frame that no longer gets a lift: drops its tracking and decides, through
+    ///     <see cref="TryRestore"/>, whether its plate is put back (same object, still holding our value).
+    /// </summary>
+    public static bool TryRelease(Dictionary<nint, PlateState> tracked, nint address, ulong objectId, float current, out float value)
+    {
+        value = 0f;
+        return tracked.Remove(address, out var entry) && TryRestore(entry, true, objectId, current, out value);
+    }
+
+    /// <summary>
     ///     Per-object state: which object it is, the value the game itself wanted (baseline), and what we last wrote.
     /// </summary>
     internal sealed class PlateState

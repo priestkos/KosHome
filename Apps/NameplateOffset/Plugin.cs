@@ -4,16 +4,23 @@ using System.Globalization;
 
 using Dalamud.Bindings.ImGui;
 using Dalamud.Configuration;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects;
+using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Command;
 using Dalamud.Interface;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
+
+using Newtonsoft.Json;
+
+using CSCharacter = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace KosHome.Apps.NameplateOffset;
 
@@ -32,6 +39,15 @@ public sealed unsafe class Plugin : IKosApp
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly ICommandManager commandManager;
     private readonly IChatGui chatGui;
+    private readonly IPartyList partyList;
+    private readonly ICondition condition;
+    private readonly IPlayerState playerState;
+
+    /// <summary>EntityIds of the party list; reused to avoid a per-frame allocation.</summary>
+    private readonly HashSet<uint> partyIds = [];
+
+    /// <summary>ContentId whose settings the tracked plates were lifted with; a change (login, logout) restores first.</summary>
+    private ulong activeContentId;
 
     /// <summary>
     ///     Per-object baseline (the value the game itself wanted) plus what we last wrote, keyed by address; each entry
@@ -51,7 +67,10 @@ public sealed unsafe class Plugin : IKosApp
         IObjectTable objectTable,
         IFramework framework,
         ICommandManager commandManager,
-        IChatGui chatGui)
+        IChatGui chatGui,
+        IPartyList partyList,
+        ICondition condition,
+        IPlayerState playerState)
     {
         this.pluginInterface = pluginInterface;
         this.log = log;
@@ -59,18 +78,37 @@ public sealed unsafe class Plugin : IKosApp
         this.framework = framework;
         this.commandManager = commandManager;
         this.chatGui = chatGui;
+        this.partyList = partyList;
+        this.condition = condition;
+        this.playerState = playerState;
 
         this.config = AppConfig.Load<Configuration>(pluginInterface, "NameplateOffset");
 
-        // A hand-edited config can hold NaN/Infinity or an out-of-range value.
-        this.config.Offset = OffsetRules.Sanitize(this.config.Offset);
+        // Settings saved before the split into groups/heights behave exactly as they did (HeightRules.Migrate). Not
+        // saved here: the file is upgraded by the user's next change, and re-migrating an old file gives the same result.
+        this.config.Version = HeightRules.Migrate(this.config, this.config.Version, this.config.IncludePlayers);
+
+        // A hand-edited config can hold NaN/Infinity or an out-of-range value, or a null preset.
+        HeightRules.Sanitize(this.config);
+        this.config.Characters ??= [];
+        foreach (var (contentId, preset) in this.config.Characters)
+        {
+            if (preset is null)
+            {
+                this.config.Characters.Remove(contentId);
+            }
+            else
+            {
+                HeightRules.Sanitize(preset);
+            }
+        }
 
         this.window = new ActionWindow("Nameplate Offset###NameplateOffset", this.DrawConfigWindow);
         this.framework.Update += this.OnFrameworkUpdate;
 
         this.commandManager.AddHandler(CommandName, new CommandInfo(this.OnCommand)
         {
-            HelpMessage = "Open the nameplate height window, or: /npoffset <yalms>  e.g. /npoffset 0.35",
+            HelpMessage = "Open the nameplate height window; /npoffset <yalms> sets your height (e.g. 0.35); /npoffset toggle switches it on/off.",
         });
     }
 
@@ -95,30 +133,64 @@ public sealed unsafe class Plugin : IKosApp
 
     private void OnCommand(string command, string args)
     {
-        var trimmed = args.Trim();
-        if (trimmed.Length == 0)
+        switch (HeightRules.ParseCommand(args, out var value))
         {
-            this.window.Toggle();
-            return;
-        }
+            case HeightRules.Command.Window:
+                this.window.Toggle();
+                return;
 
-        if (!OffsetRules.TryParse(trimmed, out var value))
-        {
-            this.log.Warning("Could not parse '{0}' as a number of yalms.", trimmed);
-            this.chatGui.Print($"Could not read '{trimmed}' as a height in yalms. Example: /npoffset 0.35 (or 0,35); /npoffset 0 resets.", "Nameplate Offset");
-            return;
-        }
+            case HeightRules.Command.Toggle:
+                this.config.Enabled = !this.config.Enabled;
+                this.Save(restore: true);
 
-        this.config.Offset = value;
+                // Local echo only (IChatGui.Print never leaves the client). Heights are kept while off.
+                this.chatGui.Print(
+                    this.config.Enabled
+                        ? $"Nameplate Offset on (your height {Yalms(this.ActiveProfile.Offset)} yalms)."
+                        : "Nameplate Offset off; every plate is back where the game put it. /npoffset toggle turns it back on.",
+                    "Nameplate Offset");
+                return;
+
+            case HeightRules.Command.SetHeight:
+                this.ActiveProfile.Offset = value;
+                this.Save(restore: true);
+
+                // The value shown is after clamping.
+                var text = value == 0f
+                               ? "Your nameplate height reset (0 yalms)."
+                               : $"Your nameplate height set to {Yalms(value)} yalms.";
+                if (!this.config.Enabled)
+                {
+                    text += " Nameplate Offset is off: /npoffset toggle turns it on.";
+                }
+
+                this.chatGui.Print(text, "Nameplate Offset");
+                return;
+
+            default:
+                var trimmed = args.Trim();
+                this.log.Warning("Could not parse '{0}' as a number of yalms.", trimmed);
+                this.chatGui.Print($"Could not read '{trimmed}' as a height in yalms. Example: /npoffset 0.35 (or 0,35); /npoffset 0 resets; /npoffset toggle switches on/off.", "Nameplate Offset");
+                return;
+        }
+    }
+
+    private static string Yalms(float value) => value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
+
+    /// <summary>The logged-in character's ContentId, or 0 while logged out / not loaded.</summary>
+    private ulong CurrentContentId => this.playerState.IsLoaded ? this.playerState.ContentId : 0;
+
+    /// <summary>This character's preset if it has one, otherwise the global settings.</summary>
+    private Profile ActiveProfile => HeightRules.Active(this.config, this.config.Characters, this.CurrentContentId);
+
+    /// <summary>Saves; with <paramref name="restore"/>, puts every plate back so the next frame lifts by the new rules.</summary>
+    private void Save(bool restore)
+    {
         AppConfig.Save(this.pluginInterface, "NameplateOffset", this.config);
-        this.RestoreAll();
-
-        // Local echo only (IChatGui.Print never leaves the client). The value shown is after clamping.
-        this.chatGui.Print(
-            value == 0f
-                ? "Nameplate height reset (0 yalms)."
-                : $"Nameplate height set to {value.ToString("+0.00;-0.00", CultureInfo.InvariantCulture)} yalms.",
-            "Nameplate Offset");
+        if (restore)
+        {
+            this.RestoreAll();
+        }
     }
 
     private void OnFrameworkUpdate(IFramework framework)
@@ -135,30 +207,57 @@ public sealed unsafe class Plugin : IKosApp
 
     private void UpdatePlates()
     {
-        var delta = this.config.Offset;
+        // Logging in, out or switching character can change which settings apply: put the plates back first.
+        var contentId = this.CurrentContentId;
+        if (contentId != this.activeContentId)
+        {
+            this.RestoreAll();
+            this.activeContentId = contentId;
+        }
 
-        // A saved config change runs RestoreAll, so nothing is tracked at zero except mid-drag of the Height slider,
-        // where a lift of 0 puts the tracked plates on their baselines until the drag ends.
-        if (delta == 0f && this.tracked.Count == 0)
+        var profile = this.ActiveProfile;
+
+        // A saved config change runs RestoreAll, so nothing is tracked while idle except mid-drag of a height slider,
+        // where a height of 0 puts the tracked plates on their baselines until the drag ends.
+        if (HeightRules.IsIdle(profile, this.config.Enabled) && this.tracked.Count == 0)
         {
             return;
         }
 
         this.live.Clear();
+        var mounted = this.condition[ConditionFlag.Mounted];
+        var local = this.objectTable.LocalPlayer;
+        var localAddress = local?.Address ?? 0;
 
-        if (!this.config.IncludePlayers && !this.config.IncludeOthers)
+        if (HeightRules.OnlySelf(profile))
         {
-            // "My character only": the local player is the only object that can apply; skip the table walk.
-            var local = this.objectTable.LocalPlayer;
-            if (this.config.IncludeSelf && local is not null && local.Address != 0)
+            // Only the local player can apply; skip the table walk.
+            if (local is not null && localAddress != 0)
             {
-                this.live[local.Address] = local.GameObjectId;
-                this.Apply(local.Address, local.GameObjectId, delta);
+                this.live[localAddress] = local.GameObjectId;
+                this.Decide(localAddress, local.GameObjectId, profile, new Target(true, true, false, false, false, false), mounted);
             }
         }
         else
         {
-            var localAddress = this.objectTable.LocalPlayer?.Address ?? 0;
+            this.partyIds.Clear();
+            for (var i = 0; i < this.partyList.Length; i++)
+            {
+                var member = this.partyList[i];
+                if (member is not null && member.EntityId != 0)
+                {
+                    this.partyIds.Add(member.EntityId);
+                }
+            }
+
+            // Your minion: the local Character's CompanionData.CompanionObject (Dalamud's ICharacter.CurrentMinion reads
+            // the same field). Only the pointer value is read, to compare addresses; it is never dereferenced.
+            nint ownMinion = 0;
+            if (localAddress != 0)
+            {
+                ownMinion = (nint)((CSCharacter*)localAddress)->CompanionData.CompanionObject;
+            }
+
             foreach (var obj in this.objectTable)
             {
                 if (obj is null || obj.Address == 0)
@@ -167,22 +266,63 @@ public sealed unsafe class Plugin : IKosApp
                 }
 
                 this.live[obj.Address] = obj.GameObjectId;
-
-                if (this.Applies(obj, obj.Address == localAddress))
-                {
-                    this.Apply(obj.Address, obj.GameObjectId, delta);
-                }
+                this.Decide(obj.Address, obj.GameObjectId, profile, this.Classify(obj, localAddress, ownMinion), mounted);
             }
         }
 
-        // Drop bookkeeping for objects that left the scene or no longer apply (Remove during enumeration is allowed
-        // since .NET Core 3). Every Apply-to change runs RestoreAll first, so nothing dropped here still carries our lift
-        // on an object that is still listed.
+        // Drop bookkeeping for objects that left the scene (Remove during enumeration is allowed since .NET Core 3).
+        // An object still listed that stopped applying was already put back by Decide.
         foreach (var address in this.tracked.Keys)
         {
             if (!this.live.ContainsKey(address))
             {
                 this.tracked.Remove(address);
+            }
+        }
+    }
+
+    private Target Classify(IGameObject obj, nint localAddress, nint ownMinion)
+    {
+        if (obj.Address == localAddress)
+        {
+            return new Target(true, true, false, false, false, false);
+        }
+
+        if (obj is IPlayerCharacter pc)
+        {
+            var flags = pc.StatusFlags;
+            return new Target(
+                false,
+                true,
+                this.partyIds.Contains(pc.EntityId) || (flags & StatusFlags.PartyMember) != 0,
+                (flags & StatusFlags.AllianceMember) != 0,
+                (flags & StatusFlags.Friend) != 0,
+                false);
+        }
+
+        var isOwnMinion = ownMinion != 0 && obj.Address == ownMinion && obj.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Companion;
+        return new Target(false, false, false, false, false, isOwnMinion);
+    }
+
+    /// <summary>
+    ///     Lifts a listed object by the height HeightRules gives it; one that stops applying (left the party, you
+    ///     dismounted into a group that is off, ...) is put back through the same guarded restore as RestoreAll.
+    /// </summary>
+    private void Decide(nint address, ulong objectId, Profile profile, in Target target, bool mounted)
+    {
+        if (HeightRules.TryHeight(profile, this.config.Enabled, target, mounted, out var height))
+        {
+            this.Apply(address, objectId, height);
+            return;
+        }
+
+        // Only tracked addresses are touched, and this one was listed by the object table this frame with this id.
+        if (this.tracked.ContainsKey(address))
+        {
+            var native = (GameObject*)address;
+            if (OffsetRules.TryRelease(this.tracked, address, objectId, native->NameplateOffsetScaleMultiplier, out var baseline))
+            {
+                native->NameplateOffsetScaleMultiplier = baseline;
             }
         }
     }
@@ -216,20 +356,6 @@ public sealed unsafe class Plugin : IKosApp
         {
             native->NameplateOffsetScaleMultiplier = target;
         }
-    }
-
-    private bool Applies(IGameObject obj, bool isLocal)
-    {
-        if (isLocal)
-        {
-            return this.config.IncludeSelf;
-        }
-
-        return obj switch
-        {
-            IPlayerCharacter => this.config.IncludePlayers,
-            _ => this.config.IncludeOthers,
-        };
     }
 
     private void RestoreAll()
@@ -269,72 +395,148 @@ public sealed unsafe class Plugin : IKosApp
         ImGui.TextWrapped("Raises (positive) or lowers (negative) the nameplate of the characters ticked under Apply to. 1 yalm = 1 in-game metre.");
         ImGui.Spacing();
 
-        var changed = false;
+        var profile = this.ActiveProfile;
+        var restore = false;
 
-        var offset = this.config.Offset;
-        if (ImGui.SliderFloat("Height (yalms)", ref offset, OffsetRules.Min, OffsetRules.Max, "%+.2f"))
+        var enabled = this.config.Enabled;
+        if (ImGui.Checkbox("On", ref enabled))
         {
-            // Live preview while dragging: the next frame writes baseline + the new lift (PlateState.TryNext keeps the
-            // baseline when it reads back its own value), so no save or restore per drag frame.
-            this.config.Offset = OffsetRules.Sanitize(offset);
+            this.config.Enabled = enabled;
+            restore = true;
         }
 
-        // Save once, when the drag or typed entry ends. At 0 the plates already sit on their baselines (lift 0), and
-        // RestoreAll then just drops the tracking; any other height carries on from the same baselines.
-        if (ImGui.IsItemDeactivatedAfterEdit())
+        Tooltip("Off puts every nameplate back where the game put it; your heights are kept. Same as /npoffset toggle.");
+
+        ImGui.Spacing();
+        ImGui.TextDisabled("Height (yalms):");
+
+        // Live preview while dragging: the next frame writes baseline + the new lift (PlateState.TryNext keeps the
+        // baseline when it reads back its own value), so no save or restore per drag frame. Save once when the drag or
+        // typed entry ends; if nothing is lifted any more, RestoreAll just drops the tracking.
+        this.HeightSlider("You", profile.Offset, v => profile.Offset = v);
+        Tooltip("Height of your own nameplate.");
+
+        var mountedOn = profile.MountedEnabled;
+        if (ImGui.Checkbox("Different height while mounted", ref mountedOn))
         {
+            profile.MountedEnabled = mountedOn;
             AppConfig.Save(this.pluginInterface, "NameplateOffset", this.config);
-            if (this.config.Offset == 0f)
+        }
+
+        Tooltip("Use a separate height for your own nameplate while you ride a mount.");
+
+        if (profile.MountedEnabled)
+        {
+            ImGui.Indent();
+            this.HeightSlider("You, mounted", profile.MountedOffset, v => profile.MountedOffset = v);
+            Tooltip("Height of your own nameplate while mounted.");
+            ImGui.Unindent();
+        }
+
+        this.HeightSlider("Other players##height", profile.PlayersOffset, v => profile.PlayersOffset = v);
+        Tooltip("Height for every other player ticked under Apply to.");
+
+        this.HeightSlider("NPCs##height", profile.NpcsOffset, v => profile.NpcsOffset = v);
+        Tooltip("Height for NPCs, minions and objects when ticked under Apply to.");
+
+        ImGui.Spacing();
+        ImGui.TextDisabled("Apply to:");
+        restore |= Toggle("My character", () => profile.IncludeSelf, v => profile.IncludeSelf = v, "Your own nameplate.");
+        restore |= Toggle("Party", () => profile.IncludeParty, v => profile.IncludeParty = v, "Players in your party.");
+        restore |= Toggle("Alliance", () => profile.IncludeAlliance, v => profile.IncludeAlliance = v, "Players in your alliance (other parties of an alliance raid).");
+        restore |= Toggle("Friends", () => profile.IncludeFriends, v => profile.IncludeFriends = v, "Players on your friend list.");
+        restore |= Toggle("Other players", () => profile.IncludeOtherPlayers, v => profile.IncludeOtherPlayers = v, "Every other player: not in your party or alliance and not a friend.");
+        restore |= Toggle("NPCs / minions / objects", () => profile.IncludeOthers, v => profile.IncludeOthers = v, "Everything that is not a player.");
+
+        if (profile.IncludeOthers)
+        {
+            ImGui.Indent();
+            restore |= Toggle("Skip my minion", () => profile.ExcludeOwnMinion, v => profile.ExcludeOwnMinion = v, "Leave your own minion's nameplate where the game put it.");
+            ImGui.Unindent();
+        }
+
+        ImGui.Spacing();
+        var contentId = this.CurrentContentId;
+        var hasPreset = contentId != 0 && this.config.Characters.ContainsKey(contentId);
+        using (ImRaii.Disabled(contentId == 0))
+        {
+            if (ImGui.Checkbox("Separate settings for this character", ref hasPreset))
             {
-                this.RestoreAll();
+                if (hasPreset)
+                {
+                    this.config.Characters[contentId] = this.config.Copy();
+                }
+                else
+                {
+                    this.config.Characters.Remove(contentId);
+                }
+
+                restore = true;
             }
         }
 
+        Tooltip(contentId == 0
+                    ? "Log in to give this character its own settings."
+                    : "This character keeps its own heights and Apply to ticks; untick to go back to the shared settings.");
+
+        if (restore)
+        {
+            this.Save(restore: true);
+        }
+
         ImGui.Spacing();
+        ImGui.TextDisabled("/npoffset <yalms> sets your height  |  /npoffset toggle  |  /npoffset 0 to reset");
+    }
 
-        ImGui.TextDisabled("Apply to:");
-        var includeSelf = this.config.IncludeSelf;
-        if (ImGui.Checkbox("My character", ref includeSelf))
+    /// <summary>A height slider with live preview; saves when the edit ends.</summary>
+    private void HeightSlider(string label, float value, Action<float> set)
+    {
+        if (ImGui.SliderFloat(label, ref value, OffsetRules.Min, OffsetRules.Max, "%+.2f"))
         {
-            this.config.IncludeSelf = includeSelf;
-            changed = true;
+            set(OffsetRules.Sanitize(value));
         }
 
-        var includePlayers = this.config.IncludePlayers;
-        if (ImGui.Checkbox("Other players", ref includePlayers))
+        if (ImGui.IsItemDeactivatedAfterEdit())
         {
-            this.config.IncludePlayers = includePlayers;
-            changed = true;
+            this.Save(restore: HeightRules.IsIdle(this.ActiveProfile, this.config.Enabled));
         }
+    }
 
-        var includeOthers = this.config.IncludeOthers;
-        if (ImGui.Checkbox("NPCs / minions / objects", ref includeOthers))
-        {
-            this.config.IncludeOthers = includeOthers;
-            changed = true;
-        }
-
+    private static bool Toggle(string label, Func<bool> get, Action<bool> set, string tooltip)
+    {
+        var value = get();
+        var changed = ImGui.Checkbox(label, ref value);
         if (changed)
         {
-            AppConfig.Save(this.pluginInterface, "NameplateOffset", this.config);
-            this.RestoreAll();
+            set(value);
         }
 
-        ImGui.Spacing();
-        ImGui.TextDisabled("/npoffset <yalms>  |  /npoffset 0 to reset");
+        Tooltip(tooltip);
+        return changed;
+    }
+
+    private static void Tooltip(string text)
+    {
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(text);
+        }
     }
 }
 
-public sealed class Configuration : IPluginConfiguration
+/// <summary>Global settings (a <see cref="Profile"/>) plus the on/off switch and per-character presets.</summary>
+public sealed class Configuration : Profile, IPluginConfiguration
 {
+    /// <summary>1 = single height and one "Other players" tick; 2 = groups and heights (HeightRules.Migrate).</summary>
     public int Version { get; set; } = 1;
 
-    /// <summary>How far up to lift the plate, in yalms.</summary>
-    public float Offset { get; set; } = 0.35f;
+    /// <summary>/npoffset toggle; off lifts nothing and keeps every height.</summary>
+    public bool Enabled { get; set; } = true;
 
-    public bool IncludeSelf { get; set; } = true;
-
+    /// <summary>Version 1's "Other players" tick, read once by HeightRules.Migrate; no longer used after that.</summary>
     public bool IncludePlayers { get; set; }
 
-    public bool IncludeOthers { get; set; }
+    /// <summary>Per-character settings keyed by ContentId; a character without one uses the global settings.</summary>
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public Dictionary<ulong, Profile> Characters { get; set; } = [];
 }

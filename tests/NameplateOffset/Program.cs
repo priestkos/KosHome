@@ -118,5 +118,152 @@ Check(drag.TryNext(1.35f, 0.5f, out var wd) && drag.BaselineY == 1f && Near(wd, 
     Check(!OffsetRules.TryRestore(new OffsetRules.PlateState { ObjectId = 7 }, true, 7, 0f, out _), "restore skips a never-adopted entry");
 }
 
+// ---- Features: who gets lifted and how high (HeightRules) ----
+Target Me(bool mounted = false) => new(true, true, false, false, false, false);
+Target Pc(bool party = false, bool alliance = false, bool friend = false) => new(false, true, party, alliance, friend, false);
+Target Npc(bool ownMinion = false) => new(false, false, false, false, false, ownMinion);
+
+// F1/F2/F3 migration: an old (version 1) config behaves exactly as before.
+{
+    var old = new Profile { Offset = 1.2f, IncludeSelf = true, IncludeOthers = true };
+    var v = HeightRules.Migrate(old, 1, legacyIncludePlayers: true);
+    Check(v == HeightRules.CurrentVersion, "migrate: version 1 becomes the current version");
+    Check(old.IncludeParty && old.IncludeAlliance && old.IncludeFriends && old.IncludeOtherPlayers, "migrate: old 'Other players' ticks every player group");
+    Check(old.PlayersOffset == 1.2f && old.NpcsOffset == 1.2f && old.MountedOffset == 1.2f, "migrate: every height starts at the old single height");
+    Check(!old.MountedEnabled && !old.ExcludeOwnMinion && old.IncludeOthers && old.IncludeSelf, "migrate: mounted height and minion skip stay off; self/NPC ticks kept");
+
+    var off = new Profile { Offset = 0.5f };
+    HeightRules.Migrate(off, 1, legacyIncludePlayers: false);
+    Check(!off.IncludeParty && !off.IncludeAlliance && !off.IncludeFriends && !off.IncludeOtherPlayers, "migrate: old 'Other players' off leaves every player group off");
+
+    var done = new Profile { Offset = 0.5f, PlayersOffset = 2f };
+    Check(HeightRules.Migrate(done, 2, legacyIncludePlayers: true) == 2 && done.PlayersOffset == 2f && !done.IncludeParty, "migrate: a current-version config is left alone");
+
+    // Old config: same object gets the same height before and after.
+    var legacy = new Profile { Offset = 0.8f, IncludeSelf = true, IncludeOthers = true };
+    HeightRules.Migrate(legacy, 1, legacyIncludePlayers: true);
+    var same = true;
+    foreach (var t in new[] { Me(), Pc(), Pc(party: true), Pc(alliance: true), Pc(friend: true), Npc(), Npc(ownMinion: true) })
+        same &= HeightRules.TryHeight(legacy, true, t, false, out var h) && h == 0.8f;
+    Check(same, "migrate: every kind of object gets the old height (self, players, NPCs, own minion)");
+}
+
+// Sanitize: hand-edited NaN / out-of-range heights.
+{
+    var bad = new Profile { Offset = float.NaN, PlayersOffset = 99f, NpcsOffset = float.NegativeInfinity, MountedOffset = -9f };
+    HeightRules.Sanitize(bad);
+    Check(bad.Offset == 0f && bad.PlayersOffset == OffsetRules.Max && bad.NpcsOffset == 0f && bad.MountedOffset == OffsetRules.Min, "sanitize: every height is finite and clamped");
+}
+
+// F1: Apply to.
+{
+    var p = new Profile { IncludeSelf = false, IncludeParty = true };
+    Check(HeightRules.TryHeight(p, true, Pc(party: true), false, out _), "apply: party member lifted when Party is ticked");
+    Check(!HeightRules.TryHeight(p, true, Pc(), false, out _), "apply: stranger not lifted when only Party is ticked");
+    Check(!HeightRules.TryHeight(p, true, Pc(alliance: true), false, out _), "apply: alliance member not lifted when only Party is ticked");
+    Check(!HeightRules.TryHeight(p, true, Me(), false, out _), "apply: you are not lifted with 'You' off");
+    Check(!HeightRules.TryHeight(p, true, Npc(), false, out _), "apply: NPC not lifted with NPCs off");
+
+    var al = new Profile { IncludeAlliance = true };
+    Check(HeightRules.TryHeight(al, true, Pc(alliance: true), false, out _) && !HeightRules.TryHeight(al, true, Pc(party: true), false, out _), "apply: Alliance alone lifts alliance members only");
+
+    var f = new Profile { IncludeFriends = true };
+    Check(HeightRules.TryHeight(f, true, Pc(friend: true), false, out _), "apply: friend lifted when Friends ticked");
+    Check(HeightRules.TryHeight(f, true, Pc(party: true, friend: true), false, out _), "apply: a friend in your party is lifted by Friends alone");
+
+    var o = new Profile { IncludeOtherPlayers = true };
+    Check(HeightRules.TryHeight(o, true, Pc(), false, out _), "apply: Other players lifts a stranger");
+    Check(!HeightRules.TryHeight(o, true, Pc(party: true), false, out _) && !HeightRules.TryHeight(o, true, Pc(friend: true), false, out _), "apply: Other players alone skips party members and friends");
+
+    var n = new Profile { IncludeSelf = false, IncludeOthers = true };
+    Check(HeightRules.TryHeight(n, true, Npc(), false, out _) && !HeightRules.TryHeight(n, true, Pc(), false, out _), "apply: NPCs alone lifts NPCs, not players");
+}
+
+// F2: separate heights.
+{
+    var p = new Profile { Offset = 0.5f, PlayersOffset = 1f, NpcsOffset = -0.5f, IncludeSelf = true, IncludeParty = true, IncludeOtherPlayers = true, IncludeOthers = true };
+    Check(HeightRules.TryHeight(p, true, Me(), false, out var hs) && hs == 0.5f, "heights: you get your height");
+    Check(HeightRules.TryHeight(p, true, Pc(party: true), false, out var hp) && hp == 1f, "heights: party member gets the players' height");
+    Check(HeightRules.TryHeight(p, true, Pc(), false, out var ho) && ho == 1f, "heights: stranger gets the players' height");
+    Check(HeightRules.TryHeight(p, true, Npc(), false, out var hn) && hn == -0.5f, "heights: NPC gets the NPC height");
+    var d = new Profile();
+    Check(d.Offset == d.PlayersOffset && d.PlayersOffset == d.NpcsOffset && d.NpcsOffset == d.MountedOffset, "heights: a new install starts with every height equal");
+}
+
+// F3: mounted height.
+{
+    var p = new Profile { Offset = 0.5f, MountedOffset = 1.5f, PlayersOffset = 0.2f, IncludeOtherPlayers = true };
+    Check(HeightRules.TryHeight(p, true, Me(), true, out var h1) && h1 == 0.5f, "mounted: off by default, mounted you keep your normal height");
+    p.MountedEnabled = true;
+    Check(HeightRules.TryHeight(p, true, Me(), true, out var h2) && h2 == 1.5f, "mounted: when on, mounted you get the mounted height");
+    Check(HeightRules.TryHeight(p, true, Me(), false, out var h3) && h3 == 0.5f, "mounted: when on, unmounted you get the normal height");
+    Check(HeightRules.TryHeight(p, true, Pc(), true, out var h4) && h4 == 0.2f, "mounted: other players never get your mounted height");
+}
+
+// F4: per-character presets.
+{
+    var global = new Profile { Offset = 0.35f };
+    var mine = new Profile { Offset = 2f };
+    var chars = new Dictionary<ulong, Profile> { [0xABCUL] = mine };
+    Check(ReferenceEquals(HeightRules.Active(global, chars, 0xABCUL), mine), "presets: a character with a preset uses it");
+    Check(ReferenceEquals(HeightRules.Active(global, chars, 0xDEFUL), global), "presets: a character without one falls back to the global settings");
+    Check(ReferenceEquals(HeightRules.Active(global, chars, 0UL), global), "presets: logged out (ContentId 0) uses the global settings");
+    chars[0UL] = new Profile { Offset = 3f };
+    Check(ReferenceEquals(HeightRules.Active(global, chars, 0UL), global), "presets: a stray preset under ContentId 0 is never used while logged out");
+    var copy = global.Copy();
+    copy.Offset = 1f;
+    copy.IncludeParty = true;
+    Check(!ReferenceEquals(copy, global) && global.Offset == 0.35f && !global.IncludeParty, "presets: a new preset is a copy, editing it leaves the global settings alone");
+    var full = new Profile { Offset = 1f, PlayersOffset = 2f, NpcsOffset = 3f, MountedEnabled = true, MountedOffset = -1f, IncludeSelf = false, IncludeParty = true, IncludeAlliance = true, IncludeFriends = true, IncludeOtherPlayers = true, IncludeOthers = true, ExcludeOwnMinion = true }.Copy();
+    Check(full.Offset == 1f && full.PlayersOffset == 2f && full.NpcsOffset == 3f && full.MountedEnabled && full.MountedOffset == -1f && !full.IncludeSelf
+          && full.IncludeParty && full.IncludeAlliance && full.IncludeFriends && full.IncludeOtherPlayers && full.IncludeOthers && full.ExcludeOwnMinion,
+          "presets: Copy carries every setting");
+}
+
+// F5: on/off.
+{
+    var p = new Profile { IncludeSelf = true, IncludeOtherPlayers = true, IncludeOthers = true, Offset = 1f };
+    Check(!HeightRules.TryHeight(p, false, Me(), false, out _) && !HeightRules.TryHeight(p, false, Pc(), false, out _) && !HeightRules.TryHeight(p, false, Npc(), false, out _), "toggle: off lifts nothing");
+    Check(p.Offset == 1f && HeightRules.TryHeight(p, true, Me(), false, out var h) && h == 1f, "toggle: back on uses the remembered height");
+    Check(HeightRules.IsIdle(p, false), "toggle: off is idle");
+    Check(HeightRules.ParseCommand("toggle", out _) == HeightRules.Command.Toggle && HeightRules.ParseCommand(" TOGGLE ", out _) == HeightRules.Command.Toggle, "command: 'toggle' (any case) toggles");
+    Check(HeightRules.ParseCommand("", out _) == HeightRules.Command.Window, "command: no argument opens the window");
+    Check(HeightRules.ParseCommand("0,35", out var cv) == HeightRules.Command.SetHeight && cv == 0.35f, "command: a number sets the height");
+    Check(HeightRules.ParseCommand("toggl", out _) == HeightRules.Command.Invalid && HeightRules.ParseCommand("NaN", out _) == HeightRules.Command.Invalid, "command: anything else is rejected");
+}
+
+// F6: your own minion.
+{
+    var p = new Profile { IncludeSelf = false, IncludeOthers = true };
+    Check(HeightRules.TryHeight(p, true, Npc(ownMinion: true), false, out _), "minion: off by default, your minion is lifted like other NPCs");
+    p.ExcludeOwnMinion = true;
+    Check(!HeightRules.TryHeight(p, true, Npc(ownMinion: true), false, out _), "minion: when on, your own minion is skipped");
+    Check(HeightRules.TryHeight(p, true, Npc(), false, out _), "minion: when on, other NPCs and minions are still lifted");
+}
+
+// Plugin fast paths.
+{
+    Check(HeightRules.OnlySelf(new Profile()), "fast path: default (you only) walks no table");
+    Check(!HeightRules.OnlySelf(new Profile { IncludeFriends = true }) && !HeightRules.OnlySelf(new Profile { IncludeOthers = true }), "fast path: any other group needs the table walk");
+    Check(!HeightRules.IsIdle(new Profile(), true), "idle: default is not idle");
+    Check(HeightRules.IsIdle(new Profile { Offset = 0f }, true), "idle: you only at height 0 is idle");
+    Check(!HeightRules.IsIdle(new Profile { Offset = 0f, MountedEnabled = true, MountedOffset = 1f }, true), "idle: a mounted height is not idle");
+    Check(!HeightRules.IsIdle(new Profile { Offset = 0f, IncludeOthers = true, NpcsOffset = 0.5f }, true), "idle: an NPC height is not idle");
+    Check(HeightRules.IsIdle(new Profile { IncludeSelf = false, PlayersOffset = 1f }, true), "idle: nothing ticked is idle");
+}
+
+// An object that stops applying (left the party, group unticked) is released: tracking dropped, plate put back.
+{
+    var tracked = new Dictionary<nint, OffsetRules.PlateState>();
+    var e = OffsetRules.Track(tracked, 0x2000, 5);
+    e.TryNext(1f, 0.35f, out var written);
+    Check(OffsetRules.TryRelease(tracked, 0x2000, 5, written, out var back) && back == 1f && !tracked.ContainsKey(0x2000), "release: a lifted plate that stops applying goes back to its baseline and is no longer tracked");
+    OffsetRules.Track(tracked, 0x2000, 5).TryNext(1f, 0.35f, out _);
+    Check(!OffsetRules.TryRelease(tracked, 0x2000, 5, 2.5f, out _) && !tracked.ContainsKey(0x2000), "release: a value the game wrote since is left alone (tracking still dropped)");
+    OffsetRules.Track(tracked, 0x2000, 5).TryNext(1f, 0.35f, out var w2);
+    Check(!OffsetRules.TryRelease(tracked, 0x2000, 6, w2, out _), "release: another object at the address is left alone");
+    Check(!OffsetRules.TryRelease(tracked, 0x3000, 5, 1f, out _), "release: an untracked object is left alone");
+}
+
 Console.WriteLine(fail == 0 ? "ALL PASS" : $"{fail} FAILED");
 return fail;

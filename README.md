@@ -43,7 +43,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
 | Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. Optional, off by default: also alert from the game's own GATE state (any client language), and a map link in the alert that flags the GATE; both untested in a live client. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
-| Nameplate Offset | Raise or lower the nameplate above a character's head. |
+| Nameplate Offset | Raise or lower the nameplate above a character's head: separate heights for you (and you mounted), other players and NPCs; pick who it applies to (you, party, alliance, friends, other players, NPCs, optionally not your minion); settings per character if you want them. |
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |
 | VenueLedger | Every venue you know, on one clock. |
@@ -190,7 +190,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]`, `probe` (print the game's GATE state, local only) |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
 | `/keylock` | KeyLock: swap movement to the arrow keys and clear Space from Jump, or restore when swapped; `on`, `off`/`restore`, `status` |
-| `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat |
+| `/npoffset [yalms \| toggle]` | Nameplate Offset; a number sets your height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat; `toggle` switches it off and on, keeping your heights |
 | `/ofish` | Ocean Fishing voyage list; `mode boat\|always\|every [minutes]\|off`, `lock`, `unlock`, `short`, `full`, `alarm [on\|off\|test]`, `probe`, `config` |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |

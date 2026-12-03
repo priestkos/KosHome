@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <Compile Include="../../Apps/NameplateOffset/OffsetRules.cs" />
+    <Compile Include="../../Apps/NameplateOffset/HeightRules.cs" />
   </ItemGroup>
 
 </Project>
