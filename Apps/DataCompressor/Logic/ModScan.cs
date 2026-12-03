@@ -214,6 +214,12 @@ internal static class ModScanner
             FileInfo fi;
             try
             {
+                if (PathSafety.LinkBelow(folder, path) is not null)
+                {
+                    problems.Add($"{rel}: {PathSafety.LinkedMessage}");
+                    continue;
+                }
+
                 fi = new FileInfo(path);
                 if (!fi.Exists)
                 {

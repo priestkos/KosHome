@@ -372,6 +372,8 @@ internal sealed class MainWindow : Window
         }
 
         ImGui.TextDisabled($"Folder: {store.Root}");
+        if (app.BackupFolderProblem is { } problem)
+            Kos.Callout(problem, ImGuiColors.DalamudOrange);
         var total = backups.Sum(b => b.Bytes);
         var cap = (long)app.Config.BackupCapGb << 30;
         Kos.KeyValue("Backups", $"{Units.Bytes(total)} of {app.Config.BackupCapGb} GB in {backups.Count} mod(s)");

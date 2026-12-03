@@ -11,14 +11,50 @@ internal static class BackupFolder
     /// <summary>Why compressing is blocked by the folder setting, or null.</summary>
     public static string? CompressBlock(string? folder) => string.IsNullOrWhiteSpace(folder) ? NoneChosenMessage : null;
 
-    /// <summary>Whether <paramref name="path"/> is <paramref name="root"/> itself or below it (full paths, case-insensitive,
-    /// ".." resolved, so "C:\XIVMods2" is not inside "C:\XIVMods").</summary>
+    /// <summary>Whether <paramref name="path"/> is <paramref name="root"/> itself or below it. Compared as real paths:
+    /// "..", "\\?\" prefixes, short (8.3) names, junctions and symbolic links in the existing part are resolved, a drive
+    /// root such as "E:\" contains everything on E:, and the same folder reached another way (a share of a local
+    /// drive, a mapped drive) is recognised by its volume and file index. "C:\XIVMods2" is not inside "C:\XIVMods".</summary>
     public static bool IsInside(string path, string root)
     {
-        var p = Trimmed(Path.GetFullPath(path));
-        var r = Trimmed(Path.GetFullPath(root));
-        return string.Equals(p, r, StringComparison.OrdinalIgnoreCase) ||
-               p.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        var p = Canonical(path);
+        var r = Canonical(root);
+        if (TextInside(p, r))
+            return true;
+        if (NativePath.Identity(r) is not { } rootId)
+            return false;
+        for (var current = DeepestExisting(p); current is not null; current = Path.GetDirectoryName(current))
+        {
+            if (NativePath.Identity(current) == rootId)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool TextInside(string p, string r)
+    {
+        var prefix = r.EndsWith(Path.DirectorySeparatorChar) ? r : r + Path.DirectorySeparatorChar;
+        return string.Equals(p, r, StringComparison.OrdinalIgnoreCase) || p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? DeepestExisting(string full)
+    {
+        string? current = full;
+        while (current is not null && !Directory.Exists(current) && !File.Exists(current))
+            current = Path.GetDirectoryName(current);
+        return current;
+    }
+
+    /// <summary>The full path with the existing part replaced by its real path (links followed, short names expanded).</summary>
+    private static string Canonical(string path)
+    {
+        var full = Trimmed(Path.GetFullPath(NativePath.StripLongPrefix(path)));
+        var existing = DeepestExisting(full);
+        if (existing is null || NativePath.FinalPath(existing) is not { } real)
+            return full;
+        var rest = full.Length > existing.Length ? full[existing.Length..].TrimStart(Path.DirectorySeparatorChar) : string.Empty;
+        return Trimmed(rest.Length == 0 ? real : Path.Combine(real, rest));
     }
 
     private static string Trimmed(string full)
@@ -74,6 +110,38 @@ internal static class BackupFolder
 
     public static string? Validate(string? path, IEnumerable<(string Label, string? Root)> forbidden) =>
         CheckPlace(path, forbidden) ?? CheckWritable(path!);
+
+    public const string OverrideHint = " Reconnect it, or Ctrl+click to change the folder anyway (any backups in it stay there).";
+
+    /// <summary>How many backups the current folder holds, or why that cannot be known: a folder that cannot be found
+    /// (an unplugged or network drive) or read is not the same as an empty one.</summary>
+    public static (int Count, string? Problem) Survey(string? chosen, BackupStore? store)
+    {
+        var (backups, problem) = SurveyList(chosen, store);
+        return (backups.Count, problem);
+    }
+
+    /// <summary><see cref="Survey"/> with the rows.</summary>
+    public static (List<BackupSummary> Backups, string? Problem) SurveyList(string? chosen, BackupStore? store)
+    {
+        if (string.IsNullOrWhiteSpace(chosen) || store is null)
+            return ([], null);
+        try
+        {
+            if (!Directory.Exists(chosen))
+                return ([], $"The current backup folder ({chosen}) cannot be found, so DataCompressor cannot tell whether it still holds backups.");
+            return (store.List(), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+        {
+            return ([], $"The current backup folder ({chosen}) cannot be read ({ex.Message}), so DataCompressor cannot tell whether it still holds backups.");
+        }
+    }
+
+    /// <summary>Backups in the folder always block a change; a folder that cannot be checked blocks it unless the user
+    /// overrides on purpose (<paramref name="force"/>).</summary>
+    public static string? CanChange(int backupCount, string? problem, bool force) =>
+        CanChange(backupCount) ?? (problem is null || force ? null : problem + OverrideHint);
 
     /// <summary>The folder can change only while it holds no backups; files are never moved.</summary>
     public static string? CanChange(int backupCount) =>
