@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mock-up: DataCompressor inside the tablet</title>
+    <link rel="stylesheet" href="common.css" />
+  </head>
+  <body>
+    <div class="game-backdrop"></div>
+    <div class="mockup-banner">Mock-up</div>
+    <div class="scene-label">DataCompressor (/dcomp) inside the tablet: a scan, one mod's textures, Compress... per mod (tablet resized wider)</div>
+    <div id="root"></div>
+    <div class="note" style="top: 70px; left: 20px; max-width: 320px"><b>DataCompressor</b> &mdash; scanning only reads. Each mod has its own <b>Compress...</b> button, which shows that mod's totals and asks before anything is written. Open a mod to see every texture: size now, size after, and why. Masks are always kept uncompressed, whatever the rules say, so the mask row stays <i>unchanged</i>.<br><br>Every original is copied to the backup folder you choose in the <b>DataCompressor Settings</b> tab (here <code>D:\DataCompressor backups</code>) before its mod changes. Until a folder is chosen, an orange line says so and <b>Compress...</b> stays greyed out. New mods: Do nothing (default), Ask or Automatic.</div>
+    <script src="mock.js"></script>
+    <script>
+      // Units.Bytes (DataCompressor/Logic/BackupStore.cs).
+      const bytes = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b >= 1024 ? (b / 1024).toFixed(0) + " KB" : b + " B";
+      // .tex sizes: 80-byte header + full mip chain (TexFile.ChainBytes). BGRA8 4 bytes a pixel; BC7 16 bytes a 4x4 block.
+      const bgra = (side) => { let n = 80; for (let w = side; w >= 1; w >>= 1) n += 4 * w * w; return n; };
+      const bc7 = (side) => { let n = 80; for (let w = side; w >= 1; w >>= 1) n += 16 * Math.max(1, Math.ceil(w / 4)) ** 2; return n; };
+      const tex = (rel, role, side, convert, why) => ({ rel, role, now: `BGRA8 ${side}x${side}, ${bytes(bgra(side))}`,
+        after: convert ? `BC7 ${side}x${side}, ${bytes(bc7(side))}` : null, saving: convert ? bgra(side) - bc7(side) : 0, why });
+      // Default rules: diffuse BGRA8 to BC7, normals kept, masks always kept (Configuration.DefaultDiffuse / DefaultNormal / DefaultMask).
+      const plans = [
+        { name: "Lace Evening Coat", open: true, textures: [
+          tex("coat/coat_d.tex", "diffuse", 2048, true, "BGRA8 to BC7"),
+          tex("coat/coat_m.tex", "mask", 1024, false, "mask: always kept uncompressed"),
+        ] },
+        { name: "Silver Hoop Earrings", open: false, textures: [tex("earrings/hoop_d.tex", "diffuse", 1024, true, "BGRA8 to BC7")] },
+        { name: "Plain Leather Boots", open: false, textures: [] }, // already compressed: hidden while "Show mods with nothing to do" is off
+      ];
+      document.getElementById("root").innerHTML = KH.appPage({ left: 360, top: 52, width: 900, height: 630 }, "DataCompressor", KH.dcompBody({ plans, bytes }), ["DataCompressor", "DataCompressor Settings"], 0);
+    </script>
+  </body>
+</html>

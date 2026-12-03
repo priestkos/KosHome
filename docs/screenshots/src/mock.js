@@ -7,14 +7,15 @@
   const APPS = [
     { id: "Aetherpath", name: "Aetherpath", summary: "Prices every way to get where you're going - and tells you where your free and favored slots earn the most gil.", commands: "/aetherpath, /ap", settings: true },
     { id: "Calc14", name: "Calc14", summary: "A fast, pretty calculator.", commands: "/calc", settings: false },
-    { id: "Dalamud.CharacterSync", name: "Character Sync", summary: "Every character uses your main character's hotbars, macros, keybinds and settings.", commands: "/pcharsync", settings: true },
+    { id: "Dalamud.CharacterSync", name: "Character Sync", summary: "Every character uses your main character's hotbars, macros, keybinds and settings.", commands: "/csync", settings: true },
+    { id: "DataCompressor", name: "DataCompressor", summary: "Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces.", commands: "/dcomp", settings: true },
     { id: "FrontlineAdvisor", name: "FrontlineAdvisor", summary: "Who is winning, who to hit, who is about to matter.", commands: "/fla", settings: true },
     { id: "GateAlert", name: "Gate Alert", summary: "Yells at you the moment your GATE opens in the Gold Saucer.", commands: "/gatealert, /gatetest", settings: true },
     { id: "KeyLock", name: "KeyLock", summary: "Moves movement off WASD and jump off Space on demand, and puts them back.", commands: "/keylock", settings: false },
     { id: "NameplateOffset", name: "Nameplate Offset", summary: "Raise or lower the nameplate above a character's head.", commands: "/npoffset", settings: false },
+    { id: "OceanFishing", name: "Ocean Fishing", summary: "Both ships' next voyage and what it's worth; on the boat, what bites, on what, right now.", commands: "/ofish", settings: true },
     { id: "Quill14", name: "Quill14", summary: "Roleplay posts: smart splitting, markup, templates and paced sending to Say, Party, Tell or Reply.", commands: "/quill", settings: true },
     { id: "VenueLedger", name: "VenueLedger", summary: "Every venue you know, on one clock.", commands: "/venue", settings: false },
-    { id: "Wardrobe14", name: "Wardrobe14", summary: "A cross-collection view of your Penumbra mods; bulk toggles and Glamourer looks to follow.", commands: "/pmm", settings: false },
     { id: "WorldClock14", name: "WorldClock14", summary: "A home-screen widget: your timezones live, click one to copy it for chat. /tz converts any time.", commands: "/tz, /tzconfig", settings: true, widget: true },
   ];
   const DEFAULT_QUICK = ["Calc14", "Quill14", "Aetherpath", "WorldClock14"]; // Configuration.DefaultQuickApps
@@ -174,7 +175,8 @@
     const pct = opts.opacity ?? 85;
     const grabX = ((pct - 20) / (100 - 20)) * (240 - 12); // SliderFloat(Opacity, MinOpacity*100 .. 100)
     const quick = APPS.map((a) => `<div class="check${st.quick.includes(a.id) ? " on" : ""}"><span class="box"></span><img src="${icon(a.id)}"><span>${esc(a.name)}</span></div>`).join("");
-    return tablet({ ...opts, scroll: false, toast: st.toast },
+    // The settings page scrolls (##page has default flags); with twelve apps the shortcut list runs past the tablet.
+    return tablet({ ...opts, scroll: true, toast: st.toast },
       section("Window", "01") +
       `<div class="row"><div class="slider"><span class="grab" style="left:${grabX}px"></span>${pct}%</div><span>Opacity</span><span class="help">(?)</span></div>` +
       `<div class="row">${sw(opts.frosted ?? true, "Frosted glass")}</div>` +
@@ -184,7 +186,7 @@
       section("Quick launcher", "03") +
       `<div class="disabled" style="margin-bottom:4px">The collapsed bar (the arrows, top left) shows these apps.</div>` +
       quick +
-      `<div style="margin-top:6px">${button("&#x21B6;", "Reset look")}</div>`, "settings");
+      `<div style="margin-top:6px">${button("&#x21B6;", "Reset look")}</div>` + `<div class="scrollbar" style="height:${opts.thumb || 520}px"></div>`, "settings");
   }
 
   // ------------------------------------------------------------ app page (an app's window inside the tablet)
@@ -210,17 +212,23 @@
   const tabbar = (names, sel, trailing) =>
     `<div class="tabbar">${names.map((n, i) => `<span class="itab${i === sel ? " sel" : ""}">${esc(n)}</span>`).join("")}${trailing ? `<span class="itab trail">${esc(trailing)}</span>` : ""}</div>`;
   const utf8 = (s) => new TextEncoder().encode(s).length;
+  const combo = (label, width) => `<span class="combo"${width ? ` style="width:${width}px"` : ' style="flex:1"'}><span>${esc(label)}</span><span class="arr">&#x25BE;</span></span>`;
 
-  // Apps/Quill14/MainWindow.cs: the Write tab of a Say draft (DrawWrite > DrawDraft). Markers are MarkerPair.Defaults();
+  // Apps/Quill14/MainWindow.cs: the Write tab of a Tell draft (DrawWrite > DrawDraft). Markers are MarkerPair.Defaults();
   // one chunk, so no continuation marker; the byte count is the whole line, prefix + space + chunk (Splitter.Bytes).
+  // DrawTarget for Tell: the target box (260), From target, "ok" (Channels.IsValidTarget), and the Recent tells combo
+  // (DrawRecentTells, shown once someone has told you this session). Plain quotes is enabled while the draft has curly
+  // quotes (SmartQuotes.Has); Undo is greyed until the window itself made an edit (EditUndo.CanUndo).
   function quillBody(q) {
-    const prefix = "/s"; // Channels.Prefix(Say)
+    const prefix = `/tell ${q.target}`; // Channels.Prefix(Tell, target)
     const chunk = q.lines.join(" "); // single line breaks become spaces (Splitter.Split)
     const line = `${prefix} ${chunk}`;
+    const smart = /[\u201c\u201d\u2018\u2019\u2014\u2026]/.test(chunk);
     return tabbar(["Write", "Templates", "History", "Settings", "Help"], 0) +
       tabbar([q.draft], 0, "+") +
-      `<div class="row"><span class="field" style="width:140px">${esc(q.draft)}</span>${["Say", "Party", "Tell", "Reply"].map((c) => radio(c === "Say", c)).join("")}</div>` +
-      `<div class="row">${btn("*Action*")}${btn("\"Dialogue\"")}${btn("(OOC)")}${check(false, "Whole post OOC (\u2026)")}</div>` +
+      `<div class="row"><span class="field" style="width:140px">${esc(q.draft)}</span>${["Say", "Party", "Tell", "Reply"].map((c) => radio(c === "Tell", c)).join("")}</div>` +
+      `<div class="row"><span class="field" style="width:260px">${esc(q.target)}</span>${btn("From target")}<span class="ok">ok</span>${combo("Recent tells", 150)}</div>` +
+      `<div class="row">${btn("*Action*")}${btn("\"Dialogue\"")}${btn("(OOC)")}${check(false, "Whole post OOC (\u2026)")}${btn("Plain quotes", "small" + (smart ? "" : " dis"))}${btn("Undo", "small dis")}</div>` +
       `<div class="field multi" style="height:150px">${q.lines.map(esc).join("<br>")}</div>` +
       `<div class="ichild" style="height:150px"><div><span class="disabled">1/1 \u00b7 ${utf8(line)}/470 B</span> ${btn("Copy", "small")}</div><div class="wrap">${esc(chunk)}</div></div>` +
       `<div class="row">${btn("Send 1 \u2192 " + prefix)}${check(false, "Step mode")}${btn("Save as template")}</div>` +
@@ -259,16 +267,67 @@
       `<div class="sep"></div><div class="row">${btn("Close")}</div>`;
   }
 
-  // Apps/Calc14/CalculatorWindow.cs
+  // Apps/Calc14/CalculatorWindow.cs: sub-display line, then ± and Copy (SmallButtons) left of the number, which is
+  // grouped in thousands (CalcFormat.GroupThousands) and scaled 1.6 / 1.2 / 0.8 by length; the 4x5 keys; History.
+  const group = (n) => n.replace(/^(-?)(\d+)/, (_, s, d) => s + d.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
   function calcBody(c) {
     const keys = ["AC", "CE", "&#x232B;", "&#xF7;", "7", "8", "9", "&#xD7;", "4", "5", "6", "&#x2212;", "1", "2", "3", "+", "%", "0", ".", "="];
+    const shown = group(c.display);
+    const scale = shown.length > 14 ? 0.8 : shown.length > 9 ? 1.2 : 1.6;
     return `<div class="calc-sub">${esc(c.sub || "")}</div>
-      <div class="calc-display">${esc(c.display)}</div>
+      <div class="calc-row">${btn("\u00b1", "small")}${btn("Copy", "small")}<span class="calc-display" style="font-size:${13.5 * scale}px">${esc(shown)}</span></div>
       <div class="keys">${keys.map((k) => `<div class="key">${k}</div>`).join("")}</div>
       <div class="check on" style="margin-top:4px"><span class="box"></span><span>History</span></div>
       <div class="child">${c.history.length ? c.history.map((h) => `<div class="hist">${esc(h)}</div>`).join("") : `<div class="disabled">No calculations yet.</div>`}</div>
       ${button("", "Clear History").replace('<span class="g"></span>', "")}`;
   }
 
-  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, icon, esc, section, sw, button };
+  // Apps/DataCompressor/Windows/MainWindow.cs, Preview tab after a scan (DrawStatus > DrawPreview > DrawModPlan >
+  // DrawTextureTable). Sizes are Units.Bytes of the .tex sizes TexFile.ChainBytes gives (80-byte header + full mip
+  // chain); reasons are Planner.Plan's strings. The plan list is a child of the remaining height.
+  function dcompBody(d) {
+    const plans = d.plans;
+    const changes = (p) => p.textures.filter((t) => t.after);
+    const saving = plans.reduce((n, p) => n + changes(p).reduce((m, t) => m + t.saving, 0), 0);
+    const kv = (k, v) => `<div class="kv"><span class="disabled">${esc(k)}</span><span>${esc(v)}</span></div>`;
+    const row = (p) => {
+      const n = changes(p).length;
+      const mb = changes(p).reduce((m, t) => m + t.saving, 0);
+      const label = n > 0 ? `${p.name}  -  ${d.bytes(mb)} from ${n} texture(s)` : `${p.name}  -  nothing to do`;
+      const head = `<div class="row tight">${btn("Compress...", "small" + (n ? "" : " dis"))}<span class="tree">${p.open ? "&#x25BE;" : "&#x25B8;"}</span><span class="pre">${esc(label)}</span></div>`;
+      if (!p.open) return head;
+      const tex = [...p.textures].sort((x, y) => (y.saving || 0) - (x.saving || 0) || x.rel.localeCompare(y.rel));
+      return head + `<div class="indent"><div>${check(false, "Never compress this mod")}</div>
+        <table class="itable"><tr><th>Skip</th><th>Texture</th><th>Role</th><th>Now</th><th>After</th><th>Why</th></tr>${tex.map((t) =>
+          `<tr><td><span class="check inline"><span class="box sm"></span></span></td><td>${esc(t.rel)}</td><td>${esc(t.role)}</td><td>${esc(t.now)}</td>` +
+          (t.after ? `<td class="green">${esc(t.after)}</td><td>${esc(`-${d.bytes(t.saving)}: ${t.why}`)}</td>` : `<td class="disabled">unchanged</td><td class="disabled">${esc(t.why)}</td>`) +
+          `</tr>`).join("")}</table></div>`;
+    };
+    return `<div class="wrap">${esc(`Scanned ${plans.length} mod(s): ${plans.reduce((n, p) => n + changes(p).length, 0)} texture(s) can shrink, saving ${d.bytes(saving)}.`)}</div>` +
+      tabbar(["Preview", "Backups (0)"], 0) +
+      section("Scan") +
+      `<div class="wrap">Scanning only reads. Each mod is compressed on its own, only after you confirm it, and every file replaced is backed up first.</div>` +
+      `<div class="row">${button("&#x1F455;&#xFE0E;", "Scan what I'm wearing")}${button("&#x2315;", "Scan all mods")}${btn("Clear list")}</div>` +
+      `<div class="row"><span class="field hint" style="width:200px">Find a mod</span>${combo("Choose one mod", null)}${btn("Scan this mod", "dis")}${btn("Refresh list", "small")}</div>` +
+      section("Preview") +
+      kv("Can shrink", `${plans.reduce((n, p) => n + changes(p).length, 0)} texture(s) in ${plans.filter((p) => changes(p).length).length} of ${plans.length} mod(s)`) +
+      kv("Disk saving", `${d.bytes(saving)} (video memory about ${d.bytes(saving)})`) +
+      `<div class="disabled" style="line-height:var(--line);margin-bottom:4px">Mod by mod: use the Compress button on a mod's row.</div>` +
+      `<div>${check(false, "Show mods with nothing to do")}</div>` +
+      `<div class="row"><span class="field hint" style="flex:1">Filter mods</span></div>` +
+      plans.filter((p) => changes(p).length).map(row).join(""); // Show mods with nothing to do is off
+  }
+
+  // Apps/OceanFishing/Windows/MainWindow.cs: heading, boarding line, StatusLine, the voyages table (Leaves 64 px,
+  // Indigo, Ruby), Settings and Test alarm. Rows come from Schedule.Upcoming / Worth.Tag run on the app's data file.
+  function ofishBody(o) {
+    const route = (r) => `<div class="of-accent">${esc(r[0])}</div><div class="wrap">${esc(r[1])}</div>${r[2] ? `<div class="of-gold">${esc(r[2])}</div>` : ""}`;
+    return `<div class="of-accent" style="line-height:var(--line)">Ocean Fishing</div>` +
+      `<div class="of-dim wrap">${esc(o.boarding)}</div><div class="of-dim wrap">${esc(o.status)}</div>` +
+      `<div class="of-table" style="height:${o.tableHeight}px"><table class="itable of"><tr><th style="width:64px">Leaves</th><th>Indigo</th><th>Ruby</th></tr>${o.voyages.map((v) =>
+        `<tr><td>${esc(v[0])}</td><td>${route(v[1])}</td><td>${route(v[2])}</td></tr>`).join("")}</table><div class="scrollbar" style="top:23px;height:${o.thumb}px"></div></div>` +
+      `<div class="row">${btn("Settings")}${btn("Test alarm")}</div>`;
+  }
+
+  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, dcompBody, ofishBody, icon, esc, section, sw, button, btn, check, combo };
 })();

@@ -8,14 +8,15 @@
   <body>
     <div class="game-backdrop"></div>
     <div class="mockup-banner">Mock-up</div>
-    <div class="scene-label">Quill14 (/quill) inside the tablet: a Say draft, its split preview and Send</div>
+    <div class="scene-label">Quill14 (/quill) inside the tablet: a Tell draft, Recent tells, its split preview and Send</div>
     <div id="root"></div>
-    <div class="note" style="top: 170px; left: 720px"><b>Quill14</b> &mdash; one draft per scene (the <b>+</b> tab adds one), a channel (Say, Party, Tell, Reply), marker buttons that wrap the selection, and a preview of the chat lines it will send with each line's byte count. Nothing goes out until you press <b>Send</b> or Ctrl+Enter. One window, so no window tabs under the header; Write, Templates, History, Settings and Help are Quill's own tabs.</div>
+    <div class="note" style="top: 150px; left: 730px; max-width: 320px"><b>Quill14</b> &mdash; one draft per scene (the <b>+</b> tab adds one) and a channel (Say, Party, Tell, Reply). For Tell and Reply, <b>Recent tells</b> picks one of the last 8 people who told you this session. <b>Plain quotes</b> turns pasted curly quotes into plain ones; <b>Undo</b> takes back the window's last spelling fix, marker wrap or plain-quotes change. The preview shows each chat line with its byte count; nothing goes out until <b>Send</b> or Ctrl+Enter. If a post fails or is stopped, a chunk row offers Resend for each chunk that did not go out.</div>
     <script src="mock.js"></script>
     <script>
       // A short draft: one chunk, so the preview shows 1/1. Every word is in Quill's English word list, so no Spelling row.
-      const Q = { draft: "Scene 1", lines: ["*sets two cups on the counter and smiles*", "\"Evening, both of you. The tea is on the house", "tonight, so sit wherever you like.\""] };
-      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, width: 540, toast: { id: "Quill14", text: "opened" } }, "Quill14", KH.quillBody(Q));
+      // The dialogue was pasted with curly quotes, so Plain quotes is enabled.
+      const Q = { draft: "Scene 1", target: "Wol Companion@World", lines: ["*slides a cup of tea across the counter and smiles*", "\u201cEvening. The tea is on the house tonight,", "so sit wherever you like.\u201d"] };
+      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, width: 610, bodyThumb: 430, toast: { id: "Quill14", text: "opened" } }, "Quill14", KH.quillBody(Q));
     </script>
   </body>
 </html>

@@ -13,28 +13,29 @@
     <div class="note" style="top: 560px; left: 820px; max-width: 300px"><b>Window tabs</b> &mdash; an app with a main and a settings window shows both as tabs under its header.</div>
     <script src="mock.js"></script>
     <script>
-      const S = { disabled: ["FrontlineAdvisor", "Wardrobe14"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
+      const S = { disabled: ["FrontlineAdvisor", "NameplateOffset", "VenueLedger"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
 
       const chk = (on, label) => `<div class="check${on ? " on" : ""}"><span class="box"></span><span>${label}</span></div>`;
-      const inp = (v) => `<span class="input"><span class="val">${v}</span><span class="pm">-</span><span class="pm">+</span></span>`;
+      // AetherytePicker: the label, then a 260 px combo at x = 150; "(game)" while Read them from the game is on.
+      const pick = (label) => `<div class="row"><span style="width:142px">${label}</span>${KH.combo("(game)", 260)}</div>`;
       const AP =
-        `<div class="collapsing">&#x25BE; My travel slots</div>` +
-        `<div class="wrap">Aetherpath reads your free transfer and favored destinations from the game. Type values here to override them and price what-if setups - nothing here is written back to the game.</div>` +
-        chk(true, "Read slots from the game") +
-        `<div class="wrap" style="margin-top:4px">Override: free destination <span class="grey">(aetheryte id, 0 = none)</span></div>` +
-        `<div class="row">${inp(0)}</div>` +
-        `<div class="wrap">Override: home point (Return)</div><div class="row">${inp(0)}</div>` +
-        `<div class="wrap">Override: favored destinations (ids) <span class="grey">(4th slot needs the Companion app unlock)</span></div>` +
-        `<div class="row">${inp(0)}${inp(0)}${inp(0)}${inp(0)}</div>` +
+        `<div class="collapsing">&#x25BE; My free and favored destinations</div>` +
+        `<div class="wrap">Aetherpath reads your free destination, favored destinations and home point from the game. Pick others here to price a what-if setup - nothing here is written back to the game.</div>` +
+        chk(true, "Read them from the game") +
+        `<div class="wrap grey">A pick below replaces what the game reports; (game) keeps the game's value.</div>` +
+        pick("Free destination") + pick("Home point (Return)") +
+        `<div class="wrap">Favored destinations <span class="grey">(the 4th needs the Companion app unlock)</span></div>` +
+        [1, 2, 3, 4].map((i) => pick(`Favored ${i}`)).join("") +
         `<div class="collapsing">&#x25BE; Travel options to price</div>` +
-        ["Plain teleport", "Free destination", "Favored slots", "Return to home point", "Aetheryte tickets", "Estate / apartment teleports", "Teleport to a neighbour, then walk in"].map((l) => chk(true, l)).join("") +
-        `<div class="wrap" style="margin-top:4px">Aetheryte tickets in your bags <span class="grey">(manual - Aetherpath does not read your inventory)</span></div>` +
-        `<div class="row">${inp(0)}</div>` +
+        ["Plain teleport", "Making it your free destination", "Making it a favored destination", "Return to home point", "Aetheryte tickets", "Estate / apartment teleports", "Teleport to the zone next door, then walk in"].map((l) => chk(true, l)).join("") +
+        `<div style="height:4px"></div>` + chk(true, "Count aetheryte tickets in my bags") +
+        `<div class="wrap grey">Read-only: Aetherpath counts them, it never uses one.</div>` +
+        chk(true, "Mark routes that cost more gil than I carry") +
         `<div class="collapsing">&#x25B8; Display</div>` +
         `<div class="sep" style="margin-top:6px"></div>` +
-        `<div class="wrap">Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you.</div>`;
-      // Apps/Aetherpath/Windows/ConfigWindow.cs: everything below "Travel options" runs past the page, so ##appBody scrolls.
-      document.getElementById("root").innerHTML = KH.appPage({ left: 60, top: 30, width: 720, bodyThumb: 380 }, "Aetherpath", AP, ["Aetherpath", "Aetherpath settings"], 1);
+        `<div class="wrap">Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you, your gil and tickets, your map flag and the teleport discounts on your status effects (Reduced Rates).</div>`;
+      // Apps/Aetherpath/Windows/ConfigWindow.cs (defaults from Configuration.cs): the page runs past the tablet, so ##appBody scrolls.
+      document.getElementById("root").innerHTML = KH.appPage({ left: 60, top: 30, width: 720, bodyThumb: 330 }, "Aetherpath", AP, ["Aetherpath", "Aetherpath settings"], 1);
     </script>
   </body>
 </html>

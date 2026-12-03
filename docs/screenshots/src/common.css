@@ -200,7 +200,8 @@ body { position: relative; }
 .grey { color: #a6a6b3; } /* Aetherpath's own TextColored(0.65, 0.65, 0.70) */
 
 .calc-sub { height: var(--line); line-height: var(--line); }
-.calc-display { text-align: right; font-size: 21.6px; line-height: 27px; margin-bottom: 4px; }
+.calc-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+.calc-display { margin-left: auto; font-size: 21.6px; line-height: 27px; white-space: nowrap; }
 .keys { display: grid; grid-template-columns: repeat(4, 60px); gap: 4px 8px; margin: 4px 0; }
 .key { width: 60px; height: 60px; border-radius: 6px; background: var(--sec-container); display: flex; align-items: center; justify-content: center; font-size: 14px; }
 .child { border: 1px solid var(--outline-variant); border-radius: 12px; padding: 8px; height: 130px; margin-bottom: 4px; }
@@ -230,3 +231,28 @@ body { position: relative; }
 .launcher { position: absolute; padding: 8px; display: flex; align-items: center; gap: 8px; background: rgba(14, 19, 30, 0.85); backdrop-filter: blur(6px); border: 1px solid var(--outline-variant); border-radius: 18px; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
 .launcher img { width: 34px; height: 34px; }
 .launcher .round { position: static; width: 20px; height: 20px; font-size: 11px; }
+
+/* ---------------------------------------------------------------- more stock ImGui pieces (DataCompressor, Ocean Fishing, Quill14) */
+.ibtn.dis, .button.dis { opacity: 0.5; }              /* ImRaii.Disabled: style DisabledAlpha */
+.ok { color: #00cc22; }                                /* ImGuiColors.HealerGreen (0, 0.8, 0.133) */
+.green { color: #00cc22; }
+.combo { display: inline-flex; align-items: center; height: var(--frame); border-radius: 6px; background: var(--surface-highest); overflow: hidden; white-space: nowrap; }
+.combo > span:first-child { flex: 1; padding: 0 6px; overflow: hidden; }
+.combo .arr { width: var(--frame); height: var(--frame); line-height: var(--frame); text-align: center; background: var(--sec-container); font-size: 11px; }
+.kv { display: flex; justify-content: space-between; line-height: var(--line); margin-bottom: 4px; }
+.row.tight { margin-bottom: 2px; }
+.tree { width: 14px; text-align: center; font-size: 11px; }
+.pre { white-space: pre; }
+.indent { padding-left: 21px; }
+.itable { width: 100%; border-collapse: collapse; line-height: var(--line); margin: 2px 0 4px; }
+.itable th { text-align: left; font-weight: normal; background: var(--surface-high); padding: 3px 6px; white-space: nowrap; }
+.itable td { padding: 2px 6px; border-top: 1px solid var(--outline-variant); white-space: nowrap; vertical-align: top; }
+.itable tr:nth-child(odd) td { background: rgba(221, 226, 241, 0.04); } /* RowBg: TableRowBgAlt */
+.check .box.sm { width: 19px; height: 19px; }
+.of-accent { color: #5cc7f2; line-height: var(--line); }  /* OceanFishing MainWindow.Accent (0.36, 0.78, 0.95) */
+.of-dim { color: #9ea8c7; }                                /* TextDim (0.62, 0.66, 0.78) */
+.of-gold { color: #facc47; line-height: var(--line); margin-bottom: 2px; } /* Gold (0.98, 0.80, 0.28) */
+.of-table { position: relative; overflow: hidden; margin: 6px 0 4px; padding-right: 12px; }
+.itable.of { table-layout: fixed; }
+.itable.of td { white-space: normal; padding: 4px 6px; }
+.itable.of .wrap { margin-bottom: 0; }

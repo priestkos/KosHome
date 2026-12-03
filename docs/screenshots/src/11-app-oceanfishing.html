@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mock-up: Ocean Fishing inside the tablet</title>
+    <link rel="stylesheet" href="common.css" />
+  </head>
+  <body>
+    <div class="game-backdrop"></div>
+    <div class="mockup-banner">Mock-up</div>
+    <div class="scene-label">Ocean Fishing (/ofish) inside the tablet: both ships' next voyages, their stops and what each is worth</div>
+    <div id="root"></div>
+    <div class="note" style="top: 150px; left: 880px; max-width: 300px"><b>Ocean Fishing</b> &mdash; the next twelve departures of both ships (Indigo and Ruby), every two hours, each with its three stops and the time of day at each (D, S, N = day, sunset, night). The gold line says what a voyage is worth: the fabled fish its spectral currents can bring and the fish kind it is best for. Times are your local clock. On the boat a separate overlay shows what bites, on what, right now.</div>
+    <script src="mock.js"></script>
+    <script>
+      // Schedule.Upcoming(now, 12) and Worth.Tag on Apps/OceanFishing/Data/ocean-fishing.json at the shared sample instant
+      // (2026-11-17 16:00 UTC, local IST): the 16:00 UTC voyage is boarding. Place, route and fish names are the game's
+      // English PlaceName / IKDRoute / Item names for the ids in the data file.
+      const r = (name, path, worth) => [name, path, worth];
+      const voyages = [
+        ["21:30", r("Northern Strait of Merlthor", "The Southern Strait of Merlthor D \u2192 Galadion Bay S \u2192 The Northern Strait of Merlthor N", "Best for: Shark."),
+                  r("Thavnairian coast", "Unnamed Island D \u2192 The Sirensong Sea S \u2192 Thavnair N", "Fabled: Manasvin. Best for: Mantis.")],
+        ["23:30", r("Rhotano Sea", "Galadion Bay D \u2192 The Southern Strait of Merlthor S \u2192 Rhotano Sea N", ""),
+                  r("Ruby Price", "The Sirensong Sea D \u2192 Kugane S \u2192 The Ruby Sea N", "Fabled: Taniwha. Best for: Squid.")],
+        ["01:30", r("Bloodbrine Sea", "The Cieldalaes S \u2192 The Northern Strait of Merlthor N \u2192 The Bloodbrine Sea D", "Fabled: Seafaring Toad. Best for: Crab."),
+                  r("Thavnairian coast", "Unnamed Island S \u2192 The Sirensong Sea N \u2192 Thavnair D", "Fabled: Akupara. Best for: Prehistoric.")],
+        ["03:30", r("Rothlyt Sound", "The Cieldalaes S \u2192 Rhotano Sea N \u2192 The Rothlyt Sound D", "Best for: Fugu."),
+                  r("One River", "The Sirensong Sea S \u2192 Kugane N \u2192 The One River D", "Fabled: Glass Dragon, Jewel of Plum Spring.")],
+        ["05:30", r("Northern Strait of Merlthor", "The Southern Strait of Merlthor S \u2192 Galadion Bay N \u2192 The Northern Strait of Merlthor D", "Fabled: Sothis, Elasmosaurus."),
+                  r("Thavnairian coast", "Unnamed Island S \u2192 The Sirensong Sea N \u2192 Thavnair D", "Fabled: Akupara. Best for: Prehistoric.")],
+      ];
+      document.getElementById("root").innerHTML = KH.appPage({ left: 90, top: 30, width: 760 }, "OceanFishing",
+        KH.ofishBody({ boarding: "Boarding now, closes in 15:00.", status: "Display on the boat only; overlay locked, full; alarm off.", voyages, tableHeight: 376, thumb: 140 }),
+        ["Ocean Fishing", "Ocean Fishing \u2014 Settings"], 0);
+    </script>
+  </body>
+</html>

@@ -16,6 +16,8 @@ const scenes = [
   { html: "07-app-quill14.html", png: "07-app-quill14.png" },
   { html: "08-app-keylock.html", png: "08-app-keylock.png" },
   { html: "09-app-charactersync.html", png: "09-app-charactersync.png" },
+  { html: "10-app-datacompressor.html", png: "10-app-datacompressor.png" },
+  { html: "11-app-oceanfishing.html", png: "11-app-oceanfishing.png" },
 ];
 
 await mkdir(outDir, { recursive: true });

@@ -10,11 +10,11 @@
     <div class="mockup-banner">Mock-up</div>
     <div class="scene-label">An app inside the tablet: Calc14 (/calc)</div>
     <div id="root"></div>
-    <div class="note" style="top: 170px; left: 640px"><b>Apps open inside the tablet</b> &mdash; from an icon, a shortcut or the app's own command. The header has Home (the app stays open), the app's name and close. The island at the top says what just happened.</div>
+    <div class="note" style="top: 170px; left: 640px"><b>Apps open inside the tablet</b> &mdash; from an icon, a shortcut or the app's own command. The header has Home (the app stays open), the app's name and close. The island at the top says what just happened. Calc14 groups the result in thousands; <b>&plusmn;</b> flips its sign and <b>Copy</b> puts it on the clipboard without commas. History is newest first and kept between sessions; it also holds <code>/calc</code> lines such as <code>(2.5k+500)*4</code> (brackets, k/m/b and % work there).</div>
     <script src="mock.js"></script>
     <script>
-      const S = { disabled: ["FrontlineAdvisor", "Wardrobe14"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
-      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, toast: { id: "Calc14", text: "opened" } }, "Calc14", KH.calcBody({ display: "15000", history: ["1250 \u00d7 12 = 15000", "70000/4 = 17500", "3 \u00d7 4500 = 13500"] }));
+      const S = { disabled: ["FrontlineAdvisor", "NameplateOffset", "VenueLedger"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
+      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, toast: { id: "Calc14", text: "opened" } }, "Calc14", KH.calcBody({ display: "15000", history: ["1,250 \u00d7 12 = 15,000", "(2.5k+500)*4 = 12,000", "500k*5% = 25,000"] }));
     </script>
   </body>
 </html>

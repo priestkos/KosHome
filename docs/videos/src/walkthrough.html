@@ -23,7 +23,7 @@
     <div class="video-caption" id="caption"></div>
     <script src="../../screenshots/src/mock.js"></script>
     <script>
-      const S = { disabled: ["FrontlineAdvisor", "Wardrobe14"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
+      const S = { disabled: ["FrontlineAdvisor", "NameplateOffset", "VenueLedger"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
       const at = { left: 110, top: 20 };
       // Configuration.DefaultQuickApps, drawn in catalog order (MainWindow.DrawLauncher).
       const quick = KH.APPS.filter((a) => ["Calc14", "Quill14", "Aetherpath", "WorldClock14"].includes(a.id));
@@ -37,20 +37,20 @@
       const beats = [
         { start: 0.0, end: 2.9, caption: "Home: the clock card, the WorldClock14 widget and every app that is switched on",
           html: KH.home(at, S),
-          note: "FrontlineAdvisor and Wardrobe14 are switched off, so Home leaves them out." },
+          note: "FrontlineAdvisor, Nameplate Offset and VenueLedger are switched off, so Home leaves them out." },
         { start: 2.5, end: 5.4, caption: "Apps page: a switch per app; an app switched off leaves Home",
-          html: KH.appsPage({ ...at, thumb: 210 }, { ...S, toast: { id: "Wardrobe14", text: "switched off" } }), scroll: 470,
-          note: "The island says what just happened: Wardrobe14 switched off." },
+          html: KH.appsPage({ ...at, thumb: 235 }, { ...S, toast: { id: "VenueLedger", text: "switched off" } }), scroll: 684, // the bottom of the list: Ocean Fishing to WorldClock14
+          note: "The island says what just happened: VenueLedger switched off." },
         { start: 5.0, end: 7.9, caption: "Tap an icon: the app opens inside the tablet",
           html: KH.appPage({ ...at, toast: { id: "Calc14", text: "opened" } }, "Calc14",
-            KH.calcBody({ display: "15000", history: ["1250 \u00d7 12 = 15000", "70000/4 = 17500"] })),
+            KH.calcBody({ display: "15000", history: ["1,250 \u00d7 12 = 15,000", "(2.5k+500)*4 = 12,000"] })),
           note: "Header: Home (the app stays open), the app, close." },
         { start: 7.5, end: 10.4, caption: "KosHome Settings: opacity, frosted glass, glow wallpaper, animations, shortcuts",
           html: KH.settingsPage(at, S), note: "Also the cog in /xlplugins." },
         { start: 10.0, end: 12.6, caption: "Quick launcher: the arrows fold the tablet into a bar of shortcuts",
           html: launcher, note: "A shortcut opens its app and unfolds the tablet." },
         { start: 12.2, end: 15.0, caption: "Every app switched off: Home points you to the Apps page",
-          html: KH.home(at, { disabled: KH.APPS.map((a) => a.id) }), note: "0 of 11 running." },
+          html: KH.home(at, { disabled: KH.APPS.map((a) => a.id) }), note: `0 of ${KH.APPS.length} running.` },
       ];
 
       const root = document.getElementById("scenes");
@@ -60,7 +60,14 @@
         el.id = `scene${i + 1}`;
         el.innerHTML = b.html + `<div class="note">${KH.esc(b.note)}</div>`;
         root.appendChild(el);
-        if (b.scroll) el.querySelector(".page").scrollTop = b.scroll;
+        if (b.scroll) {
+          const pg = el.querySelector(".page");
+          pg.scrollTop = b.scroll;
+          // keep the scrollbar thumb on screen, at the place the scroll position gives it
+          const sb = pg.querySelector(".scrollbar");
+          const max = pg.scrollHeight - pg.clientHeight;
+          if (sb && max > 0) sb.style.top = `${pg.scrollTop + (pg.scrollTop / max) * (pg.clientHeight - sb.offsetHeight)}px`;
+        }
         return el;
       });
       const caption = document.getElementById("caption");
