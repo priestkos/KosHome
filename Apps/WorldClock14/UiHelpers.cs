@@ -12,8 +12,7 @@ internal static class UiHelpers
     /// </summary>
     internal static bool BaseZoneCombo(Configuration config, string id)
     {
-        var preview = config.BaseZone.DisplayLabel;
-        if (!config.BaseZone.IsLocal) preview += $"  ({config.BaseZone.Describe()})";
+        var preview = BaseChoice.Preview(config.BaseZone);
 
         ImGui.SetNextItemWidth(-1);
         if (!ImGui.BeginCombo(id, preview)) return false;
@@ -33,11 +32,7 @@ internal static class UiHelpers
 
             if (ImGui.Selectable($"{zone.DisplayLabel}##{id}_zone{i}", selected))
             {
-                var copy = zone.Clone();
-                copy.IsLocal = false;
-                if (copy.IsFixed)
-                    copy.FixedOffsetMinutes = ZoneResolver.ClampFixedOffset(copy.FixedOffsetMinutes);
-                config.BaseZone = copy;
+                config.BaseZone = BaseChoice.FromListEntry(zone);
                 changed = true;
             }
         }

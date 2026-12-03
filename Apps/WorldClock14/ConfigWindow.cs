@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
@@ -21,6 +22,9 @@ public sealed class ConfigWindow : Window, IDisposable
     private bool customMode;
     private string customLabel = "Zone";
     private string customId = "Asia/Tokyo";
+
+    // "Reset to defaults" wipes zones, base zone and format: the first click only arms it.
+    private readonly TwoStepConfirm resetConfirm = new();
 
     public ConfigWindow(Configuration config, Action<string>? requestCopy = null)
         : base("WorldClock14 settings###WorldClock14Config")
@@ -254,7 +258,37 @@ public sealed class ConfigWindow : Window, IDisposable
         ImGui.TextUnformatted("A time you type is read as being in this zone.");
 
         UiHelpers.BaseZoneCombo(config, "##tzconfigbase");
+
+        DrawDateOrder();
     }
+
+    private void DrawDateOrder()
+    {
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Short dates");
+        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
+        if (ImGui.BeginCombo("##tzdateorder", DateOrders.Name(config.DateOrder)))
+        {
+            foreach (var order in DateOrderChoices)
+            {
+                if (ImGui.Selectable(DateOrders.Name(order), config.DateOrder == order))
+                {
+                    config.DateOrder = order;
+                    Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("How a typed date with no year, like 07/10, is read. Auto follows your system date format.");
+
+        ImGui.SameLine();
+        ImGui.TextDisabled(DateOrders.Describe(config.DateOrder, CultureInfo.CurrentCulture));
+    }
+
+    private static readonly DateOrder[] DateOrderChoices = { DateOrder.Auto, DateOrder.DayMonth, DateOrder.MonthDay };
 
     // ------------------------------------------------------------------- format
 
@@ -363,12 +397,22 @@ public sealed class ConfigWindow : Window, IDisposable
     {
         ImGui.Separator();
 
-        if (ImGui.Button("Reset to defaults"))
+        if (ImGui.Button(resetConfirm.Armed ? "Confirm reset" : "Reset to defaults") && resetConfirm.Click())
         {
             config.Zones = Defaults.CreateZones();
             config.BaseZone = TimeZoneEntry.Local("Local");
             config.Format = new FormatOptions();
+            config.DateOrder = DateOrder.Auto;
             Save();
+        }
+
+        if (resetConfirm.Armed)
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel##tzresetcancel")) resetConfirm.Cancel();
+            ImGui.SameLine();
+            ImGui.TextUnformatted("Replaces your zones, base zone, date order and copied-line format.");
+            return;
         }
 
         ImGui.SameLine();
@@ -379,7 +423,11 @@ public sealed class ConfigWindow : Window, IDisposable
 
     private void Save() => config.Save();
 
-    public override void OnClose() => config.Save();
+    public override void OnClose()
+    {
+        resetConfirm.Cancel();
+        config.Save();
+    }
 
     public void Dispose() { }
 }

@@ -15,5 +15,6 @@
   <ItemGroup>
     <Compile Include="..\..\..\Apps\WorldClock14\TimeConversion.cs" />
     <Compile Include="..\..\..\Apps\WorldClock14\Defaults.cs" />
+    <Compile Include="..\..\..\Apps\WorldClock14\UiLogic.cs" />
   </ItemGroup>
 </Project>

@@ -47,6 +47,22 @@ internal static class Program
         OffsetFormatOldVsNew();
         Section("round trip, 3 years of wall clocks x 17 zones");
         RoundTrip();
+        Section("W1 short-date order setting");
+        DateOrderSetting(today);
+        Section("W2 /tz chat echo text");
+        CommandEcho();
+        Section("W3 ambiguous fall-back hour names both readings");
+        AmbiguityNamed();
+        Section("W4 next needs a weekday");
+        NextNeedsWeekday();
+        Section("W5 base zone chosen from a system-local entry");
+        BaseChoiceKeepsLocal();
+        Section("W6 reset needs a second click");
+        ResetConfirm();
+        Section("W7 view is rebuilt per second / per change, not per frame");
+        ViewCache();
+        Section("W8 long labels are ellipsized");
+        LabelFit();
 
         Console.WriteLine();
         Console.WriteLine($"{checks} checks, {failures} failures");
@@ -119,7 +135,7 @@ internal static class Program
     private static void TimeParsing(DateTime today)
     {
         Check("20:00", Wall("20:00", today), "2026-10-07 20:00");
-        Check("20:00:45 keeps seconds", Wall("20:00:45", today, "yyyy-MM-dd HH:mm:ss"), "2026-10-07 20:00:45");
+        Check("20:00:45 keeps seconds", Wall("20:00:45", today, format: "yyyy-MM-dd HH:mm:ss"), "2026-10-07 20:00:45");
         Check("8pm", Wall("8pm", today), "2026-10-07 20:00");
         Check("8 pm", Wall("8 pm", today), "2026-10-07 20:00");
         Check("8:30pm", Wall("8:30pm", today), "2026-10-07 20:30");
@@ -133,8 +149,8 @@ internal static class Program
         Check("2026-10-07 20:00", Wall("2026-10-07 20:00", today), "2026-10-07 20:00");
         Check("ISO T separator", Wall("2026-10-07T20:00", today), "2026-10-07 20:00");
         Check("single digit ISO", Wall("2026-1-7 20:00", today), "2026-01-07 20:00");
-        Check("10-07 20:00 uses the current year", Wall("10-07 20:00", today), "2026-10-07 20:00");
-        Check("slashes work", Wall("10/07 20:00", today), "2026-10-07 20:00");
+        Check("Month/Day: 10-07 20:00 uses the current year", Wall("10-07 20:00", today, DateOrder.MonthDay), "2026-10-07 20:00");
+        Check("Month/Day: slashes work", Wall("10/07 20:00", today, DateOrder.MonthDay), "2026-10-07 20:00");
         Check("time first, date second", Wall("20:00 2026-12-24", today), "2026-12-24 20:00");
         Check("at is ignored", Wall("22:00 at night".Replace("night", ""), today), "2026-10-07 22:00");
         Check("wed 21:00 (today is Wed)", Wall("wed 21:00", today), "2026-10-07 21:00");
@@ -151,11 +167,11 @@ internal static class Program
         Check("ISO t separator, lowercase", Wall("2026-10-07t20:00", today), "2026-10-07 20:00");
         Check("year 9998 still parses", Wall("9998-12-30 20:00", today), "9998-12-30 20:00");
         Check("year 0002 still parses", Wall("0002-01-02 20:00", today), "0002-01-02 20:00");
-        Check("01-05 after October rolls to next year", Wall("01-05 20:00", today), "2027-01-05 20:00");
+        Check("Month/Day: 01-05 after October rolls to next year", Wall("01-05 20:00", today, DateOrder.MonthDay), "2027-01-05 20:00");
 
         Check("echo respects 12-hour", TimeFmt.Echo(new DateTime(2026, 10, 7, 20, 0, 0), use24Hour: false), "Wed 07 Oct 2026 8:00 PM");
-        Assert("HadDate is false for a bare time", TimeInput.TryParse("20:00", today, out var p2, out _) && !p2.HadDate);
-        Assert("HadDate is true for tomorrow", TimeInput.TryParse("tomorrow 20:00", today, out var p3, out _) && p3.HadDate);
+        Assert("HadDate is false for a bare time", TimeInput.TryParse("20:00", today, DateOrder.Auto, out var p2, out _) && !p2.HadDate);
+        Assert("HadDate is true for tomorrow", TimeInput.TryParse("tomorrow 20:00", today, DateOrder.Auto, out var p3, out _) && p3.HadDate);
 
         Check("fixed Describe clamps to +14:00", TimeZoneEntry.Fixed("X", 99999).Describe(), "+14:00 fixed");
         Check("fixed Describe clamps to -14:00", TimeZoneEntry.Fixed("Y", -99999).Describe(), "-14:00 fixed");
@@ -182,11 +198,12 @@ internal static class Program
         CheckReject("fullwidth hour with pm", "\uFF18pm");
         CheckReject("Arabic-Indic digits", "\u0662\u0660:\u0660\u0660");
         CheckReject("fullwidth ISO year", "\uFF12\uFF10\uFF12\uFF16-10-07 20:00");
-        CheckReject("fullwidth month-day", "\uFF11\uFF10-07 20:00");
-        Check("29 Feb after it passed is refused, not moved to 28 Feb",
-            Wall("02-29 20:00", new DateTime(2028, 3, 1)).StartsWith("parse error", StringComparison.Ordinal), true);
-        Check("29 Feb still ahead this leap year", Wall("02-29 20:00", new DateTime(2028, 2, 1)), "2028-02-29 20:00");
-        Check("passed month-day rolls a full year", Wall("03-01 20:00", new DateTime(2028, 3, 2)), "2029-03-01 20:00");
+        CheckReject("fullwidth month-day (Month/Day)", "\uFF11\uFF10-07 20:00", DateOrder.MonthDay);
+        CheckReject("fullwidth day-month (Day/Month)", "\uFF11\uFF10-07 20:00", DateOrder.DayMonth);
+        Check("Month/Day: 29 Feb after it passed is refused, not moved to 28 Feb",
+            Wall("02-29 20:00", new DateTime(2028, 3, 1), DateOrder.MonthDay).StartsWith("parse error", StringComparison.Ordinal), true);
+        Check("Month/Day: 29 Feb still ahead this leap year", Wall("02-29 20:00", new DateTime(2028, 2, 1), DateOrder.MonthDay), "2028-02-29 20:00");
+        Check("Month/Day: passed month-day rolls a full year", Wall("03-01 20:00", new DateTime(2028, 3, 2), DateOrder.MonthDay), "2029-03-01 20:00");
     }
 
     private static void InstantResolution()
@@ -353,18 +370,18 @@ internal static class Program
         // 20:00 UTC on the 7th is already 05:00 on the 8th in Tokyo, so "20:00" and "tomorrow" count from the 8th.
         var lateUtc = new DateTimeOffset(2026, 10, 7, 20, 0, 0, TimeSpan.Zero);
         Assert("today is taken in the base zone, not UTC",
-            Converter.TryBuildRows("20:00", lateUtc, jstBase, zones, out var rows, out _, out _, out _) &&
+            Converter.TryBuildRows("20:00", lateUtc, jstBase, zones, DateOrder.Auto, out var rows, out _, out _, out _) &&
             TimeFmt.Sortable(rows[1].Local) == "2026-10-08 20:00");
         Assert("tomorrow is relative to the base zone's date",
-            Converter.TryBuildRows("tomorrow 20:00", lateUtc, jstBase, zones, out var tRows, out _, out _, out _) &&
+            Converter.TryBuildRows("tomorrow 20:00", lateUtc, jstBase, zones, DateOrder.Auto, out var tRows, out _, out _, out _) &&
             TimeFmt.Sortable(tRows[1].Local) == "2026-10-09 20:00");
 
         var etBase = TimeZoneEntry.Iana("ET", "America/New_York");
         var autumn = new DateTimeOffset(2026, 10, 20, 12, 0, 0, TimeSpan.Zero);
         Assert("fall-back hour comes back ambiguous through TryBuildRows",
-            Converter.TryBuildRows("2026-11-01 01:30", autumn, etBase, zones, out _, out _, out var amb, out _) && amb);
+            Converter.TryBuildRows("2026-11-01 01:30", autumn, etBase, zones, DateOrder.Auto, out _, out _, out var amb, out _) && amb);
         Assert("spring-forward gap comes back as an error through TryBuildRows",
-            !Converter.TryBuildRows("2026-03-08 02:30", autumn, etBase, zones, out var gapRows, out _, out _, out var gapErr) &&
+            !Converter.TryBuildRows("2026-03-08 02:30", autumn, etBase, zones, DateOrder.Auto, out var gapRows, out _, out _, out var gapErr) &&
             gapRows.Count == 0 && gapErr.Contains("doesn't exist", StringComparison.Ordinal));
 
         // The row offset is the one in force at the instant shown, not today's.
@@ -471,13 +488,280 @@ internal static class Program
         Console.WriteLine($"  skipped {invalidSkipped} DST-gap times and {ambiguousSkipped} ambiguous times (by design)");
     }
 
+    // ------------------------------------------------------------- review fixes
+
+    private static string ParseError(string input, DateTime today, DateOrder order) =>
+        TimeInput.TryParse(input, today, order, out _, out var error) ? "<parsed>" : error;
+
+    private static void DateOrderSetting(DateTime today)
+    {
+        // The user writes day-first: 07/10 is 7 October under Day/Month.
+        Check("Day/Month: 07/10 20:00 is 7 Oct", Wall("07/10 20:00", today, DateOrder.DayMonth), "2026-10-07 20:00");
+        Check("Month/Day: 07/10 20:00 is 10 Jul, already passed, so next year", Wall("07/10 20:00", today, DateOrder.MonthDay), "2027-07-10 20:00");
+        Check("Day/Month: 25/12 20:00", Wall("25/12 20:00", today, DateOrder.DayMonth), "2026-12-25 20:00");
+        Check("Day/Month: 10-07 is 10 Jul, already passed, so next year", Wall("10-07 20:00", today, DateOrder.DayMonth), "2027-07-10 20:00");
+        Check("Day/Month: 05/01 after October rolls to next year", Wall("05/01 20:00", today, DateOrder.DayMonth), "2027-01-05 20:00");
+        Check("Day/Month: 29/02 still ahead this leap year", Wall("29/02 20:00", new DateTime(2028, 2, 1), DateOrder.DayMonth), "2028-02-29 20:00");
+        Check("Day/Month: 29/02 after it passed is refused, not moved to 28 Feb",
+            Wall("29/02 20:00", new DateTime(2028, 3, 1), DateOrder.DayMonth).StartsWith("parse error", StringComparison.Ordinal), true);
+        Check("Day/Month: date after the time", Wall("20:00 07/10", today, DateOrder.DayMonth), "2026-10-07 20:00");
+        Check("Day/Month leaves ISO dates alone", Wall("2026-10-07 20:00", today, DateOrder.DayMonth), "2026-10-07 20:00");
+        Check("Day/Month: tomorrow is unaffected", Wall("tomorrow 20:00", today, DateOrder.DayMonth), "2026-10-08 20:00");
+        CheckReject("Day/Month: 12/25 has no month 25", "12/25 20:00", DateOrder.DayMonth);
+        CheckReject("Month/Day: 25/12 has no month 25", "25/12 20:00", DateOrder.MonthDay);
+        var dmError = ParseError("12/25 20:00", today, DateOrder.DayMonth);
+        Assert($"Day/Month refusal names the order (\"{dmError}\")", dmError.Contains("day/month", StringComparison.Ordinal));
+        var mdError = ParseError("25/12 20:00", today, DateOrder.MonthDay);
+        Assert($"Month/Day refusal names the order (\"{mdError}\")", mdError.Contains("month/day", StringComparison.Ordinal));
+
+        // Auto follows the short date pattern of the culture.
+        foreach (var (name, expected) in new[]
+                 {
+                     ("en-IN", DateOrder.DayMonth), ("en-GB", DateOrder.DayMonth), ("de-DE", DateOrder.DayMonth),
+                     ("fr-FR", DateOrder.DayMonth), ("en-US", DateOrder.MonthDay), ("ja-JP", DateOrder.MonthDay),
+                     ("zh-CN", DateOrder.MonthDay),
+                 })
+        {
+            var culture = CultureInfo.GetCultureInfo(name);
+            Check($"Auto under {name} ({culture.DateTimeFormat.ShortDatePattern})", DateOrders.Resolve(DateOrder.Auto, culture), expected);
+        }
+
+        Check("Auto under the invariant culture", DateOrders.Resolve(DateOrder.Auto, CultureInfo.InvariantCulture), DateOrder.MonthDay);
+        Check("explicit Day/Month ignores the culture", DateOrders.Resolve(DateOrder.DayMonth, CultureInfo.GetCultureInfo("en-US")), DateOrder.DayMonth);
+        Check("explicit Month/Day ignores the culture", DateOrders.Resolve(DateOrder.MonthDay, CultureInfo.GetCultureInfo("en-IN")), DateOrder.MonthDay);
+
+        var saved = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-IN");
+            Check("Auto with en-IN: 07/10 is 7 Oct", Wall("07/10 20:00", today, DateOrder.Auto), "2026-10-07 20:00");
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            Check("Auto with en-US: 07/10 is 10 Jul", Wall("07/10 20:00", today, DateOrder.Auto), "2027-07-10 20:00");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+
+        Check("a config saved before the setting existed reads as Auto", default(DateOrder), DateOrder.Auto);
+        Check("an unknown stored number normalizes to Auto", DateOrders.Normalize((DateOrder)7), DateOrder.Auto);
+        Check("Day/Month survives Normalize", DateOrders.Normalize(DateOrder.DayMonth), DateOrder.DayMonth);
+        Check("Month/Day survives Normalize", DateOrders.Normalize(DateOrder.MonthDay), DateOrder.MonthDay);
+
+        var enUs = CultureInfo.GetCultureInfo("en-US");
+        var enIn = CultureInfo.GetCultureInfo("en-IN");
+        Check("settings text, Day/Month", DateOrders.Describe(DateOrder.DayMonth, enUs), "07/10 is read as 7 Oct (day/month)");
+        Check("settings text, Month/Day", DateOrders.Describe(DateOrder.MonthDay, enIn), "07/10 is read as 10 Jul (month/day)");
+        var autoText = DateOrders.Describe(DateOrder.Auto, enIn);
+        Assert($"settings text, Auto names the order it chose (\"{autoText}\")",
+            autoText.StartsWith("07/10 is read as 7 Oct (day/month)", StringComparison.Ordinal) &&
+            autoText.Contains(enIn.DateTimeFormat.ShortDatePattern, StringComparison.Ordinal));
+        Check("combo names", string.Join(",", Enum.GetValues<DateOrder>().Select(DateOrders.Name)), "Auto,Day/Month,Month/Day");
+    }
+
+    private static void CommandEcho()
+    {
+        Check("result echo: full date, base zone and copied line",
+            CommandText.Result("Wed 07 Oct 2026 20:00", "IST", "16:30 IST | 20:00 JST", copied: true),
+            "Wed 07 Oct 2026 20:00 (IST) - copied: 16:30 IST | 20:00 JST");
+        Check("result echo when copying is off",
+            CommandText.Result("Wed 07 Oct 2026 20:00", "IST", "16:30 IST", copied: false),
+            "Wed 07 Oct 2026 20:00 (IST) - converted: 16:30 IST");
+        Check("a multi-line copy is echoed on one chat line",
+            CommandText.Result("Wed 07 Oct 2026 20:00", "IST", "16:30 IST\n20:00 JST", copied: true),
+            "Wed 07 Oct 2026 20:00 (IST) - copied: 16:30 IST / 20:00 JST");
+        Check("parse error echo quotes the input",
+            CommandText.ParseError("07/13 20:00", "\"07-13\" isn't a date read as day/month."),
+            "Couldn't read \"07/13 20:00\": \"07-13\" isn't a date read as day/month.");
+        var help = string.Join(" ", CommandText.Help(DateOrder.DayMonth));
+        Assert($"help names the date order ({help})", help.Contains("07/10 is read as 7 Oct", StringComparison.Ordinal));
+        Assert("help names /tzconfig and /tz now", help.Contains("/tzconfig", StringComparison.Ordinal) && help.Contains("/tz now", StringComparison.Ordinal));
+
+        // End to end: what /tz 07/10 20:00 would print for a day-first user in IST.
+        var istBase = TimeZoneEntry.Iana("IST", "Asia/Kolkata");
+        var now = new DateTimeOffset(2026, 10, 1, 6, 0, 0, TimeSpan.Zero);
+        Assert("end to end: /tz 07/10 20:00 under Day/Month",
+            Converter.TryBuildRows("07/10 20:00", now, istBase, Defaults.CreateZones(), DateOrder.DayMonth,
+                out var rows, out var parsed, out _, out _) &&
+            CommandText.Result(TimeFmt.Echo(parsed.WallClock, true), istBase.DisplayLabel, ChatFormatter.Build(rows, new FormatOptions()), true)
+            == "Wed 07 Oct 2026 20:00 (IST) - copied: 20:00 IST | 23:30 JST | 14:30 UTC | 10:30 ET");
+    }
+
+    private static void AmbiguityNamed()
+    {
+        var et = ZoneResolver.ResolveId("America/New_York")!;
+        var wall = new DateTime(2026, 11, 1, 1, 30, 0);
+        Check("the pick is unchanged: standard time, 06:30 UTC",
+            Converter.TryResolveInstant(wall, et, out var used, out _, out _) ? TimeFmt.Sortable(used.ToUniversalTime()) : "failed",
+            "2026-11-01 06:30");
+        Check("New York warning names both readings", Converter.AmbiguityWarning(wall, et, "ET"),
+            "01:30 on 01 Nov happens twice in ET: used standard time (UTC-05:00, 06:30 UTC); daylight time (UTC-04:00) would be 05:30 UTC.");
+
+        var syd = ZoneResolver.ResolveId("Australia/Sydney")!;
+        var sydWall = new DateTime(2026, 4, 5, 2, 30, 0);
+        Check("Sydney pick is standard time too",
+            Converter.TryResolveInstant(sydWall, syd, out var sydUsed, out var sydAmb, out _) && sydAmb ? TimeFmt.Sortable(sydUsed.ToUniversalTime()) : "failed",
+            "2026-04-04 16:30");
+        Check("Sydney warning (southern hemisphere)", Converter.AmbiguityWarning(sydWall, syd, "AET"),
+            "02:30 on 05 Apr happens twice in AET: used standard time (UTC+10:00, 16:30 UTC); daylight time (UTC+11:00) would be 15:30 UTC.");
+
+        var london = ZoneResolver.ResolveId("Europe/London")!;
+        Check("London warning", Converter.AmbiguityWarning(new DateTime(2026, 10, 25, 1, 30, 0), london, "UK"),
+            "01:30 on 25 Oct happens twice in UK: used standard time (UTC+00:00, 01:30 UTC); daylight time (UTC+01:00) would be 00:30 UTC.");
+
+        Check("no warning for a normal hour", Converter.AmbiguityWarning(new DateTime(2026, 11, 2, 1, 30, 0), et, "ET"), "");
+
+        var savedCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fi-FI");
+        var fi = Converter.AmbiguityWarning(wall, et, "ET");
+        CultureInfo.CurrentCulture = savedCulture;
+        Check("warning ignores the host culture", fi, Converter.AmbiguityWarning(wall, et, "ET"));
+
+        var etEntry = TimeZoneEntry.Iana("ET", "America/New_York");
+        var entryText = Converter.AmbiguityWarning(wall, etEntry);
+        Assert($"entry overload names label and id ({entryText})", entryText.Contains("twice in ET (America/New_York):", StringComparison.Ordinal));
+
+        var view = new ClockView();
+        view.Update(new DateTimeOffset(2026, 10, 20, 12, 0, 0, TimeSpan.Zero), false, "2026-11-01 01:30", etEntry,
+            Defaults.CreateZones(), new FormatOptions(), DateOrder.Auto);
+        Check("the window's note is that warning", view.Note, entryText);
+    }
+
+    private static void NextNeedsWeekday()
+    {
+        CheckReject("next with no weekday", "next 8pm");
+        CheckReject("next after the time", "8pm next");
+        CheckReject("next before tomorrow", "next tomorrow 20:00");
+        var error = ParseError("next 8pm", new DateTime(2026, 10, 7), DateOrder.Auto);
+        Assert($"the refusal says a weekday is needed (\"{error}\")", error.Contains("weekday", StringComparison.Ordinal));
+        Check("next wed still works", Wall("next wed 21:00", new DateTime(2026, 10, 7)), "2026-10-14 21:00");
+        Check("time before next wed", Wall("21:00 next wed", new DateTime(2026, 10, 7)), "2026-10-14 21:00");
+    }
+
+    private static void BaseChoiceKeepsLocal()
+    {
+        var home = TimeZoneEntry.Local("Home");
+        var chosen = BaseChoice.FromListEntry(home);
+        Assert("a system-local list entry stays local as base", chosen.IsLocal);
+        Assert("the base is a copy, not the list entry", !ReferenceEquals(chosen, home));
+        Check("its preview has no empty brackets", BaseChoice.Preview(chosen), "Home");
+        Assert("it resolves to the system zone", ReferenceEquals(ZoneResolver.Resolve(chosen), TimeZoneInfo.Local));
+        Check("an IANA choice keeps its id in the preview", BaseChoice.Preview(BaseChoice.FromListEntry(TimeZoneEntry.Iana("JST", "Asia/Tokyo"))), "JST  (Asia/Tokyo)");
+        Check("a fixed choice is clamped", BaseChoice.FromListEntry(TimeZoneEntry.Fixed("X", 99999)).FixedOffsetMinutes, 840);
+
+        var broken = new TimeZoneEntry { Label = "Home" }; // what the old picker saved for a local entry
+        Assert("a saved empty-id base is repaired to local", BaseChoice.Repair(broken) && broken.IsLocal);
+        Check("the repaired base previews as its label", BaseChoice.Preview(broken), "Home");
+        var jst = TimeZoneEntry.Iana("JST", "Asia/Tokyo");
+        Assert("a valid IANA base is left alone", !BaseChoice.Repair(jst) && !jst.IsLocal);
+        var utc = TimeZoneEntry.Fixed("UTC", 0);
+        Assert("a fixed base is left alone", !BaseChoice.Repair(utc) && utc.IsFixed && !utc.IsLocal);
+
+        var entries = Defaults.Presets().Select(Defaults.FromPreset).Concat(Defaults.CreateZones()).Append(TimeZoneEntry.Local("Local")).ToList();
+        Check("no base preview has empty brackets", entries.Count(e => BaseChoice.Preview(BaseChoice.FromListEntry(e)).Contains("()", StringComparison.Ordinal)), 0);
+    }
+
+    private static void ResetConfirm()
+    {
+        var confirm = new TwoStepConfirm();
+        Assert("the first click only arms", !confirm.Click() && confirm.Armed);
+        Assert("the second click confirms and disarms", confirm.Click() && !confirm.Armed);
+        confirm.Click();
+        confirm.Cancel();
+        Assert("cancel disarms", !confirm.Armed);
+        Assert("after cancel one click does not reset", !confirm.Click());
+    }
+
+    private static void ViewCache()
+    {
+        var zones = Defaults.CreateZones();
+        var jst = TimeZoneEntry.Iana("JST", "Asia/Tokyo");
+        var format = new FormatOptions();
+        var t0 = new DateTimeOffset(2026, 10, 7, 11, 0, 0, TimeSpan.Zero);
+        var view = new ClockView();
+
+        view.Update(t0, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("live line", view.Line, "16:30 IST | 20:00 JST | 11:00 UTC | 07:00 ET");
+        Check("live echo", view.Echo, "Wed 07 Oct 2026 20:00");
+        Check("first frame builds", view.Rebuilds, 1);
+        for (var frame = 1; frame < 60; frame++)
+            view.Update(t0.AddMilliseconds(frame * 16), true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("59 more frames in the same second: no rebuild", view.Rebuilds, 1);
+        view.Update(t0.AddSeconds(1), true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("the next second rebuilds", view.Rebuilds, 2);
+
+        var t1 = t0.AddSeconds(1);
+        zones[1].Label = "Tokyo";
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("a label edit rebuilds at once", view.Line, "16:30 IST | 20:00 Tokyo | 11:00 UTC | 07:00 ET");
+        format.Use24Hour = false;
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("12-hour switch rebuilds the row text", view.Times[1] + "|" + view.TimeMain[1] + "|" + view.TimeSuffix[1], "8:00 PM|8:00|PM");
+        format.Use24Hour = true;
+        format.Separator = " / ";
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("separator edit rebuilds", view.Line, "16:30 IST / 20:00 Tokyo / 11:00 UTC / 07:00 ET");
+        format.Separator = " | ";
+        zones[0].Enabled = false;
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("switching a zone off rebuilds", view.Rows.Count, 3);
+        zones[0].Enabled = true;
+        (zones[0], zones[1]) = (zones[1], zones[0]);
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        Check("reordering rebuilds", view.Line, "20:00 Tokyo | 16:30 IST | 11:00 UTC | 07:00 ET");
+        (zones[0], zones[1]) = (zones[1], zones[0]);
+        view.Update(t1, true, string.Empty, TimeZoneEntry.Fixed("UTC", 0), zones, format, DateOrder.Auto);
+        Check("changing the base rebuilds", view.Echo, "Wed 07 Oct 2026 11:00");
+        Check("tooltip text is cached per row", view.Tooltips[1], "Wed 07 Oct  -  click to copy for chat");
+
+        var before = view.Rebuilds;
+        view.Update(t1, false, "20:00", jst, zones, format, DateOrder.Auto);
+        view.Update(t1.AddMilliseconds(500), false, "20:00", jst, zones, format, DateOrder.Auto);
+        Check("custom input parses once per second, not per frame", view.Rebuilds, before + 1);
+        Check("custom echo", view.Echo, "Wed 07 Oct 2026 20:00");
+        view.Update(t1.AddMilliseconds(500), false, "20:01", jst, zones, format, DateOrder.Auto);
+        Check("an input edit rebuilds", view.Rows[1].Time(format), "20:01");
+        view.Update(t1.AddMilliseconds(500), false, "07/10 20:00", jst, zones, format, DateOrder.MonthDay);
+        view.Update(t1.AddMilliseconds(600), false, "07/10 20:00", jst, zones, format, DateOrder.DayMonth);
+        Check("a date-order change rebuilds", view.Echo, "Wed 07 Oct 2026 20:00");
+        view.Update(t1, false, "banana", jst, zones, format, DateOrder.Auto);
+        Assert("a parse error leaves nothing to copy", !view.Copyable && view.Line.Length == 0 && view.Note.Contains("banana", StringComparison.Ordinal));
+        view.Update(t1, false, "  ", jst, zones, format, DateOrder.Auto);
+        Check("empty custom input prompts", view.Note, "Type a time - 20:00, 8pm, Wed 21:00 or 2026-10-07 20:00.");
+
+        // A cache hit must not allocate: that is the whole point of the cache.
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        // Measured over 10,000 frames: a one-off runtime allocation (tiered JIT) can add a few bytes once; a per-frame
+        // allocation of even one object (24 bytes) would come to 240,000.
+        var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 10_000; i++) view.Update(t1, true, string.Empty, jst, zones, format, DateOrder.Auto);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Console.WriteLine($"  10,000 cache-hit frames allocated {allocated} bytes");
+        Assert("10,000 cache-hit frames allocate under 1 KB in total (nothing per frame)", allocated < 1024);
+    }
+
+    private static void LabelFit()
+    {
+        Func<string, float> measure = s => s.Length * 7f;
+        const string label = "America/Argentina/Buenos"; // 24 characters, the label limit
+        var fit = TextFit.Ellipsize(label, 100, measure);
+        Check("a long label is cut to fit", fit, "America/Arg...");
+        Assert("the cut label fits", measure(fit) <= 100);
+        Assert("a label that fits is returned as is", ReferenceEquals(TextFit.Ellipsize("JST", 100, measure), "JST"));
+        Check("a trailing space is not kept before the dots", TextFit.Ellipsize("Los Angeles", 49, measure), "Los...");
+        Check("room for the dots only", TextFit.Ellipsize(label, 21, measure), "...");
+        Check("no room at all", TextFit.Ellipsize(label, 10, measure), "");
+        Check("label room, no day marker", TextFit.LabelRoom(0, 200, 0, 8), 192f);
+        Check("label room leaves space for the day marker", TextFit.LabelRoom(0, 200, 20, 8), 164f);
+        Check("label room never goes negative", TextFit.LabelRoom(0, 10, 20, 8), 0f);
+    }
+
     // ------------------------------------------------------------------- helpers
 
-    private static string Wall(string input, DateTime today) => Wall(input, today, "yyyy-MM-dd HH:mm");
-
-    private static string Wall(string input, DateTime today, string format)
+    private static string Wall(string input, DateTime today, DateOrder order = DateOrder.MonthDay, string format = "yyyy-MM-dd HH:mm")
     {
-        if (!TimeInput.TryParse(input, today, out var parsed, out var error))
+        if (!TimeInput.TryParse(input, today, order, out var parsed, out var error))
         {
             return "parse error: " + error;
         }
@@ -485,14 +769,14 @@ internal static class Program
         return parsed.WallClock.ToString(format, CultureInfo.InvariantCulture);
     }
 
-    private static void CheckReject(string what, string input)
+    private static void CheckReject(string what, string input, DateOrder order = DateOrder.MonthDay)
     {
         checks++;
         bool ok;
         string error;
         try
         {
-            ok = !TimeInput.TryParse(input, new DateTime(2026, 10, 7), out _, out error);
+            ok = !TimeInput.TryParse(input, new DateTime(2026, 10, 7), order, out _, out error);
         }
         catch (Exception ex)
         {

@@ -25,10 +25,18 @@ public sealed class WorldClockWindow : Window, IDisposable
 
     private string input = string.Empty;
     private bool liveNow = true;
-    private string note = string.Empty;
-    private string echo = string.Empty;
     private string flash = string.Empty;
     private double flashUntil;
+
+    // Rebuilt per second / per input or settings change, not per frame (see ClockView).
+    private readonly ClockView view = new();
+    private readonly ClockView widgetView = new();
+
+    // ImGui ids built once instead of an interpolated string per row per frame.
+    private static readonly List<string> CopyIds = new();
+    private static readonly List<string> RowIds = new();
+    private static readonly Func<string, float> MeasureText = static text => ImGui.CalcTextSize(text).X;
+    private readonly Dictionary<(string Text, int Width), string> fittedLabels = new();
 
     public WorldClockWindow(Configuration config, Action<string> requestCopy, Action openSettings)
         : base("WorldClock14###WorldClock14Main")
@@ -49,27 +57,24 @@ public sealed class WorldClockWindow : Window, IDisposable
     /// <summary>Used by /tz when the argument could not be read, so the user sees why instead of a silent no-op.</summary>
     public void ShowError(string message, string source)
     {
+        // The view re-reads the same input next frame and shows the same message as its note.
         input = source;
         liveNow = false;
-        note = message;
-        echo = string.Empty;
         IsOpen = true;
     }
 
     public override void Draw()
     {
-        var baseZone = ZoneResolver.ResolveBaseOrLocal(config.BaseZone);
-
         DrawModeRow();
         if (!liveNow) DrawInputRow();
         DrawBaseZoneRow();
 
         ImGui.Spacing();
-        var rows = BuildRows(baseZone);
-        DrawResults(rows);
+        view.Update(DateTimeOffset.UtcNow, liveNow, input, config.BaseZone, config.Zones, config.Format, config.DateOrder);
+        DrawResults();
 
         ImGui.Spacing();
-        DrawFooter(rows);
+        DrawFooter();
     }
 
     private void DrawModeRow()
@@ -98,39 +103,15 @@ public sealed class WorldClockWindow : Window, IDisposable
         UiHelpers.BaseZoneCombo(config, "##tzbase");
     }
 
-    private List<ConversionRow> BuildRows(TimeZoneInfo baseZone)
+    private static string IdFor(List<string> ids, string prefix, int index)
     {
-        var now = DateTimeOffset.UtcNow;
-
-        if (liveNow)
-        {
-            note = string.Empty;
-            echo = TimeFmt.Full(TimeZoneInfo.ConvertTime(now, baseZone), config.Format.Use24Hour);
-            return Converter.Convert(now, baseZone, config.Zones);
-        }
-
-        if (input.Trim().Length == 0)
-        {
-            note = "Type a time - 20:00, 8pm, Wed 21:00 or 2026-10-07 20:00.";
-            echo = string.Empty;
-            return new List<ConversionRow>();
-        }
-
-        if (!Converter.TryBuildRows(input, now, config.BaseZone, config.Zones,
-                out var rows, out var parsed, out var ambiguous, out var error))
-        {
-            note = error;
-            echo = string.Empty;
-            return new List<ConversionRow>();
-        }
-
-        note = ambiguous ? "Careful: the clocks change around that time in the base zone." : string.Empty;
-        echo = TimeFmt.Echo(parsed.WallClock, config.Format.Use24Hour);
-        return rows;
+        while (ids.Count <= index) ids.Add(prefix + ids.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return ids[index];
     }
 
-    private void DrawResults(List<ConversionRow> rows)
+    private void DrawResults()
     {
+        var rows = view.Rows;
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
         if (!ImGui.BeginTable("##tzrows", 3, flags)) return;
 
@@ -157,7 +138,7 @@ public sealed class WorldClockWindow : Window, IDisposable
         }
         else
         {
-            ImGui.TextUnformatted(row.Time(config.Format));
+            ImGui.TextUnformatted(view.Times[index]);
 
             if (row.DeltaText.Length > 0)
             {
@@ -169,17 +150,17 @@ public sealed class WorldClockWindow : Window, IDisposable
         ImGui.TableSetColumnIndex(2);
         if (!row.Ok) return;
 
-        if (ImGui.Button($"Copy##tzcopy{index}", new Vector2(-1, 0)))
+        if (ImGui.Button(IdFor(CopyIds, "Copy##tzcopy", index), new Vector2(-1, 0)))
         {
             var text = ChatFormatter.RowText(row, config.Format);
             RequestCopy(text, text);
         }
     }
 
-    private void DrawFooter(List<ConversionRow> rows)
+    private void DrawFooter()
     {
-        var copyable = rows.Exists(r => r.Ok);
-        var text = copyable ? ChatFormatter.Build(rows, config.Format) : string.Empty;
+        var copyable = view.Copyable;
+        var text = view.Line;
 
         ImGui.BeginDisabled(!copyable);
         if (ImGui.Button("Copy for chat", new Vector2(-1, 0)) && copyable) RequestCopy(text, text);
@@ -189,12 +170,12 @@ public sealed class WorldClockWindow : Window, IDisposable
         {
             ImGui.TextWrapped(flash);
         }
-        else if (note.Length > 0)
+        else if (view.Note.Length > 0)
         {
-            ImGui.TextWrapped(note);
+            ImGui.TextWrapped(view.Note);
         }
 
-        if (echo.Length > 0) ImGui.TextDisabled(echo);
+        if (view.Echo.Length > 0) ImGui.TextDisabled(view.Echo);
     }
 
     private void RequestCopy(string text, string flashText)
@@ -216,7 +197,8 @@ public sealed class WorldClockWindow : Window, IDisposable
     /// </summary>
     public void DrawWidget(WidgetFrame frame, Action openConverter)
     {
-        var rows = Converter.Convert(DateTimeOffset.UtcNow, ZoneResolver.ResolveBaseOrLocal(config.BaseZone), config.Zones);
+        widgetView.Update(DateTimeOffset.UtcNow, true, string.Empty, config.BaseZone, config.Zones, config.Format, config.DateOrder);
+        var rows = widgetView.Rows;
         var s = ImGuiHelpers.GlobalScale;
         var draw = ImGui.GetWindowDrawList();
         var colors = ImGui.GetStyle().Colors;
@@ -238,10 +220,10 @@ public sealed class WorldClockWindow : Window, IDisposable
                      flashing ? flash : "WORLD CLOCK");
         ImGui.PopClipRect();
 
-        var copyable = rows.Exists(r => r.Ok);
+        var copyable = widgetView.Copyable;
         ImGui.SetCursorScreenPos(new Vector2(buttonsX, origin.Y));
         if (GhostButton("##wcAll", FontAwesomeIcon.Copy, "Copy every zone for chat", copyable))
-            RequestCopy(ChatFormatter.Build(rows, config.Format), "every zone");
+            RequestCopy(widgetView.Line, "every zone");
         ImGui.SameLine(0, gap);
         if (GhostButton("##wcConvert", FontAwesomeIcon.ExchangeAlt, "Convert another time (/tz)")) openConverter();
         ImGui.SameLine(0, gap);
@@ -266,10 +248,10 @@ public sealed class WorldClockWindow : Window, IDisposable
             var max = min + new Vector2(width, rowH);
             var mid = min.Y + rowH / 2;
             ImGui.SetCursorScreenPos(min);
-            var clicked = ImGui.InvisibleButton($"##wcRow{i}", new Vector2(width, rowH));
+            var clicked = ImGui.InvisibleButton(IdFor(RowIds, "##wcRow", i), new Vector2(width, rowH));
             var hovered = ImGui.IsItemHovered();
             var held = ImGui.IsItemActive();
-            if (hovered) ImGui.SetTooltip(row.Ok ? $"{row.DayAbbr} {row.DateText}  -  click to copy for chat" : row.Error);
+            if (hovered) ImGui.SetTooltip(widgetView.Tooltips[i]);
 
             if (i > 0) draw.AddLine(new Vector2(min.X + inset, min.Y), new Vector2(max.X - inset, min.Y), Ink(0.07f), s);
             var hl = new Vector2(inset, 0);
@@ -278,12 +260,12 @@ public sealed class WorldClockWindow : Window, IDisposable
             if (i == copiedRow && sinceCopy is >= 0 and < 0.6f)
                 draw.AddRectFilled(min - hl, max + hl, ImGui.GetColorU32(accent with { W = accent.W * 0.22f * (1 - sinceCopy / 0.6f) }), 10 * s);
 
-            var labelW = ImGui.CalcTextSize(row.Label).X;
-            draw.AddText(new Vector2(min.X, mid - line / 2), Ink(row.Ok ? 0.9f : 0.5f), row.Label);
-
             if (!row.Ok)
             {
-                // The reason, right-aligned and cut at the label so a long zone id cannot run over it.
+                // A long label keeps room for the reason; the reason is right-aligned and cut at the label.
+                var label = FitLabel(row.Label, width * 0.6f);
+                var labelW = ImGui.CalcTextSize(label).X;
+                draw.AddText(new Vector2(min.X, mid - line / 2), Ink(0.5f), label);
                 var errW = ImGui.CalcTextSize(row.Error).X;
                 ImGui.PushClipRect(new Vector2(min.X + labelW + 12 * s, min.Y), max, true);
                 draw.AddText(new Vector2(MathF.Max(min.X + labelW + 12 * s, max.X - errW), mid - line / 2), Ink(0.45f), row.Error);
@@ -291,14 +273,9 @@ public sealed class WorldClockWindow : Window, IDisposable
             }
             else
             {
-                if (row.DeltaText.Length > 0)
-                    draw.AddText(new Vector2(min.X + labelW + 8 * s, mid - line / 2), ImGui.GetColorU32(accent), row.DeltaText);
-
-                // 12-hour times draw "3:15" large and "PM" at text size beside it.
-                var time = row.Time(config.Format);
-                var space = time.IndexOf(' ');
-                var main = space > 0 ? time[..space] : time;
-                var suffix = space > 0 ? time[(space + 1)..] : string.Empty;
+                // The time first, right-aligned: "3:15" large and "PM" at text size beside it.
+                var main = widgetView.TimeMain[i];
+                var suffix = widgetView.TimeSuffix[i];
                 var right = max.X;
                 if (suffix.Length > 0)
                 {
@@ -307,7 +284,19 @@ public sealed class WorldClockWindow : Window, IDisposable
                     right -= sw + 4 * s;
                 }
 
-                DrawLarge(draw, frame.DisplayFont, main, big, new Vector2(right, mid), Ink(1f));
+                var timeLeft = DrawLarge(draw, frame.DisplayFont, main, big, new Vector2(right, mid), Ink(1f));
+
+                // Then the label and day marker in the room left of it: a long label is cut with "..." and clipped,
+                // so it can never draw under the time.
+                var deltaW = row.DeltaText.Length > 0 ? ImGui.CalcTextSize(row.DeltaText).X : 0f;
+                var room = TextFit.LabelRoom(min.X, timeLeft, deltaW, 8 * s);
+                var label = FitLabel(row.Label, room);
+                var labelW = ImGui.CalcTextSize(label).X;
+                ImGui.PushClipRect(min, new Vector2(MathF.Max(min.X, timeLeft - 4 * s), max.Y), true);
+                draw.AddText(new Vector2(min.X, mid - line / 2), Ink(0.9f), label);
+                if (deltaW > 0)
+                    draw.AddText(new Vector2(min.X + labelW + 8 * s, mid - line / 2), ImGui.GetColorU32(accent), row.DeltaText);
+                ImGui.PopClipRect();
             }
 
             if (clicked && row.Ok)
@@ -328,15 +317,30 @@ public sealed class WorldClockWindow : Window, IDisposable
     private double copiedAt = double.NegativeInfinity;
 
     /// <summary>Text at <paramref name="size"/> px, right edge and vertical centre on <paramref name="rightMid"/>, in the
-    /// display font when it is built (the default font scaled up until then).</summary>
-    private static void DrawLarge(ImDrawListPtr draw, IFontHandle? font, string text, float size, Vector2 rightMid, uint color)
+    /// display font when it is built (the default font scaled up until then). Returns the text's left edge.</summary>
+    private static float DrawLarge(ImDrawListPtr draw, IFontHandle? font, string text, float size, Vector2 rightMid, uint color)
     {
         using (font is { Available: true } ? font.Push() : null)
         {
             var f = ImGui.GetFont();
             var t = ImGui.CalcTextSize(text) * (size / ImGui.GetFontSize());
             draw.AddText(f, size, new Vector2(rightMid.X - t.X, rightMid.Y - t.Y / 2), color, text);
+            return rightMid.X - t.X;
         }
+    }
+
+    /// <summary>The label cut to <paramref name="room"/> px with "...", remembered per label and whole-pixel width so the
+    /// cut is worked out once rather than every frame. A label that fits is returned as is.</summary>
+    private string FitLabel(string label, float room)
+    {
+        if (ImGui.CalcTextSize(label).X <= room) return label;
+
+        var key = (label, (int)room);
+        if (fittedLabels.TryGetValue(key, out var fitted)) return fitted;
+        if (fittedLabels.Count > 256) fittedLabels.Clear(); // labels and widths change rarely; keep it bounded anyway
+        fitted = TextFit.Ellipsize(label, (int)room, MeasureText);
+        fittedLabels[key] = fitted;
+        return fitted;
     }
 
     /// <summary>A round, borderless icon button in the tablet's style: the glyph alone, a soft disc on hover.</summary>
