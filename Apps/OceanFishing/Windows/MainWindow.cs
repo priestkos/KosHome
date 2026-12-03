@@ -54,7 +54,7 @@ public sealed class MainWindow : Window
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetFrameHeightWithSpacing() * 1.5f;
         if (ImGui.BeginTable("##of_voyages", 3, flags, new Vector2(0, Math.Max(100f, height))))
         {
-            ImGui.TableSetupColumn("Leaves", ImGuiTableColumnFlags.WidthFixed, 64 * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("Boarding", ImGuiTableColumnFlags.WidthFixed, 72 * ImGuiHelpers.GlobalScale);
             ImGui.TableSetupColumn("Indigo", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Ruby", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupScrollFreeze(0, 1);

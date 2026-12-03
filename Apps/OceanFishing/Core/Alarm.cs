@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace KosHome.Apps.OceanFishing.Core;
@@ -23,6 +24,17 @@ public sealed record AlarmSettings(bool Enabled, int LeadMinutes, AlarmFilter In
 
 /// <summary>One alarm to ring: this ship's route on this departure.</summary>
 public sealed record AlarmCall(RouteFamily Family, Voyage Voyage, RouteDef Route, RouteTags Tags);
+
+/// <summary>The alarm's chat/toast text. Pure, so the harness checks the wording against the schedule.</summary>
+public static class AlarmText
+{
+    public static string Line(string ship, string routeName, long nowMs, Voyage voyage, TimeZoneInfo zone)
+    {
+        var minutes = Math.Max(1, (int)Math.Ceiling((voyage.DepartureMs - nowMs) / 60_000.0));
+        // DepartureMs is the even hour boarding opens; the ship sails when boarding closes 15 minutes later.
+        return $"{ship} route: {routeName}, boarding opens in {minutes} min ({Text.LocalClock(voyage.DepartureMs, zone)}, closes {Text.LocalClock(voyage.BoardingClosesMs, zone)}).";
+    }
+}
 
 /// <summary>
 /// Decides when the departure alarm rings: once per departure and ship, from <c>LeadMinutes</c> before the departure up

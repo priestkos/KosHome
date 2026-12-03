@@ -204,8 +204,7 @@ public sealed class Plugin : IKosApp, IKosOverlay
     private void Ring(AlarmCall call)
     {
         var ship = call.Family == RouteFamily.Indigo ? "Indigo" : "Ruby";
-        var minutes = Math.Max(1, (int)Math.Ceiling((call.Voyage.DepartureMs - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 60_000.0));
-        var line = $"{ship} route: {Names.Route(call.Route.Id, call.Route.NameEn)} leaves in {minutes} min ({Text.LocalClock(call.Voyage.DepartureMs, TimeZoneInfo.Local)}).";
+        var line = AlarmText.Line(ship, Names.Route(call.Route.Id, call.Route.NameEn), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), call.Voyage, TimeZoneInfo.Local);
         var worth = WorthLine(call.Tags);
         if (worth.Length > 0)
             line += " " + worth;

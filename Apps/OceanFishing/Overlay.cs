@@ -170,9 +170,10 @@ internal sealed class Overlay : IDisposable
         ImGui.TextColored(Accent, $"{StopName(stop)}  \u00b7  {Text.Time(stop.Time)}");
 
         // Line 2: spectral current, points, intuition.
-        var spectral = s.SpectralActive && plugin.Spectral.Remaining is { } rem
-            ? $"Spectral {Text.Countdown(rem)}"
-            : $"Next current {Text.Countdown(plugin.Spectral.NextLength)}";
+        // A current already running when the clock started watching has an unknown start: no made-up countdown.
+        var spectral = !s.SpectralActive
+            ? $"Next current {Text.Countdown(plugin.Spectral.NextLength)}"
+            : plugin.Spectral.Remaining is { } rem ? $"Spectral {Text.Countdown(rem)}" : "Spectral (time unknown)";
         ImGui.TextColored(s.SpectralActive ? Spectral : TextDim, spectral);
         if (s.Points is { } pts)
         {

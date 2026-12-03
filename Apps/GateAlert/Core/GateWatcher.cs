@@ -147,7 +147,9 @@ public sealed class GateWatcher : IDisposable
 
     private void PollDirector(DateTime now)
     {
-        if (!this.configuration.UseGameState && !this.configuration.ShowMapLink)
+        // Paused (or both game-state options off): no reads, no alerts; the probe still reads on demand.
+        var mode = GateDirectorReading.PollMode(this.configuration.Enabled, this.configuration.UseGameState, this.configuration.ShowMapLink);
+        if (mode == DirectorPoll.Off)
         {
             this.directorWatch.Observe(default, out _);
             this.DirectorSnapshot = default;
@@ -160,7 +162,7 @@ public sealed class GateWatcher : IDisposable
         this.nextDirectorPoll = now + DirectorPollInterval;
 
         var snapshot = this.RefreshDirector();
-        if (!this.configuration.UseGameState)
+        if (mode != DirectorPoll.Full)
         {
             this.directorWatch.Observe(default, out _);
             return;
@@ -193,6 +195,8 @@ public sealed class GateWatcher : IDisposable
 
         if (this.MapPoint is { } point)
             this.chatGui.Print(new SeStringBuilder().AddText("map flag: ").Append(GateDirectorReader.ChatLink(point)).Build(), tag);
+        else if (snapshot.HasDirector && !GateDirectorReading.IsOpen(snapshot))
+            this.chatGui.Print("map flag: none (no GATE you can still join)", tag);
         else if (snapshot.HasDirector)
             this.chatGui.Print("map flag: no Gold Saucer level for that marker", tag);
     }

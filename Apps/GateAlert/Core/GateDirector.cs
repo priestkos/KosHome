@@ -10,6 +10,19 @@ namespace KosHome.Apps.GateAlert.Core;
 /// </summary>
 public readonly record struct GateDirectorSnapshot(bool HasDirector, byte GateType, byte Position, uint Flags, int EndTimestamp, uint MapMarkerLevelId);
 
+/// <summary>What the once-a-second director poll does with the current settings.</summary>
+public enum DirectorPoll
+{
+    /// <summary>No read at all.</summary>
+    Off,
+
+    /// <summary>Read only for the map link; no alerts from the game state.</summary>
+    MapOnly,
+
+    /// <summary>Read for the map link and alert from the game state.</summary>
+    Full,
+}
+
 /// <summary>What a new director reading means for the alert.</summary>
 public enum GateDirectorChange
 {
@@ -77,6 +90,13 @@ public static class GateDirectorReading
     public static bool IsOpen(GateDirectorSnapshot s) =>
         s.HasDirector && GateName(s.GateType) is not null && !IsJoined(s) && !IsFinished(s);
 
+    /// <summary>How the poll runs: nothing while paused or with both game-state options off.</summary>
+    public static DirectorPoll PollMode(bool enabled, bool useGameState, bool showMapLink) =>
+        !enabled ? DirectorPoll.Off : useGameState ? DirectorPoll.Full : showMapLink ? DirectorPoll.MapOnly : DirectorPoll.Off;
+
+    /// <summary>The Level row to put the map flag on: only for a GATE you can still join (0 otherwise).</summary>
+    public static uint MapLevel(GateDirectorSnapshot s) => IsOpen(s) ? s.MapMarkerLevelId : 0;
+
     /// <summary>The alert for an open GATE; null otherwise.</summary>
     public static GateAnnouncement? ToAnnouncement(GateDirectorSnapshot s) =>
         IsOpen(s) ? new GateAnnouncement(GateName(s.GateType)!, Location(s.Position) ?? string.Empty, "game state", "GATE director") : null;
@@ -88,12 +108,13 @@ public static class GateDirectorReading
             return ["no GATE director right now (none running, or not readable)"];
 
         var left = s.EndTimestamp > nowUnixSeconds ? TimeSpan.FromSeconds(Math.Min(s.EndTimestamp - nowUnixSeconds, 86_400)) : TimeSpan.Zero;
+        var leftText = left.TotalHours >= 1 ? $"{(int)left.TotalHours}:{left:mm\\:ss}" : $"{left:mm\\:ss}";
         return
         [
             $"GATE type {s.GateType}: {TypeLabel(s.GateType)}",
             $"place {s.Position}: {Location(s.Position) ?? "unknown"}",
             $"flags 0x{s.Flags:X} (joined: {(IsJoined(s) ? "yes" : "no")}, finished: {(IsFinished(s) ? "yes" : "no")})",
-            $"time left {left:mm\\:ss} (end {s.EndTimestamp})",
+            $"time left {leftText} (end {s.EndTimestamp})",
             $"map marker level {s.MapMarkerLevelId}",
             $"would alert: {(IsOpen(s) ? "yes" : "no")}",
         ];
