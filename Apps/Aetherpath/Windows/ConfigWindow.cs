@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 
 using Dalamud.Bindings.ImGui;
@@ -12,7 +13,11 @@ namespace KosHome.Apps.Aetherpath.Windows;
 
 public sealed class ConfigWindow : Window, IDisposable
 {
+    private static readonly Vector4 Muted = new(0.65f, 0.65f, 0.70f, 1f);
+
     private readonly Plugin plugin;
+
+    private string pickerFilter = string.Empty;
 
     public ConfigWindow(Plugin plugin)
         : base("Aetherpath settings###AetherpathConfigWindow")
@@ -30,74 +35,68 @@ public sealed class ConfigWindow : Window, IDisposable
     {
         var config = this.plugin.Configuration;
 
-        if (ImGui.CollapsingHeader("My travel slots", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.CollapsingHeader("My free and favored destinations", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("Aetherpath reads your free transfer and favored destinations from the game. Type values here to override them and price what-if setups - nothing here is written back to the game.");
+            ImGui.TextWrapped("Aetherpath reads your free destination, favored destinations and home point from the game. Pick others here to price a what-if setup - nothing here is written back to the game.");
             ImGuiHelpers.ScaledDummy(4f);
 
             var auto = config.AutoReadSlots;
-            if (ImGui.Checkbox("Read slots from the game##ap_auto", ref auto))
+            if (ImGui.Checkbox("Read them from the game##ap_auto", ref auto))
             {
                 config.AutoReadSlots = auto;
                 config.Save();
             }
 
+            ImGui.TextColored(Muted, auto
+                ? "A pick below replaces what the game reports; (game) keeps the game's value."
+                : "Reading from the game is off: only your picks below count.");
             ImGuiHelpers.ScaledDummy(4f);
-            ImGui.TextUnformatted("Override: free destination");
-            ImGui.SameLine();
-            ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.70f, 1f), "(aetheryte id, 0 = none)");
-            var free = (int)config.OverrideFreeDestination;
-            ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
-            if (ImGui.InputInt("##ap_free_override", ref free))
+
+            var free = config.OverrideFreeDestination;
+            if (this.AetherytePicker("Free destination", "ap_free_override", ref free))
             {
-                config.OverrideFreeDestination = (uint)Math.Max(0, free);
+                config.OverrideFreeDestination = free;
                 config.Save();
             }
 
-            ImGui.TextUnformatted("Override: home point (Return)");
-            var home = (int)config.OverrideHomePoint;
-            ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
-            if (ImGui.InputInt("##ap_home_override", ref home))
+            var home = config.OverrideHomePoint;
+            if (this.AetherytePicker("Home point (Return)", "ap_home_override", ref home))
             {
-                config.OverrideHomePoint = (uint)Math.Max(0, home);
+                config.OverrideHomePoint = home;
                 config.Save();
             }
 
-            ImGui.TextUnformatted("Override: favored destinations (ids)");
+            ImGui.TextUnformatted("Favored destinations");
             ImGui.SameLine();
-            ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.70f, 1f), "(4th slot needs the Companion app unlock)");
+            ImGui.TextColored(Muted, "(the 4th needs the Companion app unlock)");
             for (var i = 0; i < SlotState.FavoredSlotCount; i++)
             {
                 while (config.OverrideFavored.Count <= i)
                     config.OverrideFavored.Add(0);
 
-                var value = (int)config.OverrideFavored[i];
-                ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
-                if (ImGui.InputInt($"##ap_fav_override{i}", ref value))
+                var value = config.OverrideFavored[i];
+                if (this.AetherytePicker($"Favored {i + 1}", $"ap_fav_override{i}", ref value))
                 {
-                    config.OverrideFavored[i] = (uint)Math.Max(0, value);
+                    config.OverrideFavored[i] = value;
                     config.Save();
                 }
-
-                if (i < SlotState.FavoredSlotCount - 1)
-                    ImGui.SameLine();
             }
         }
 
         if (ImGui.CollapsingHeader("Travel options to price", ImGuiTreeNodeFlags.DefaultOpen))
         {
             Check("Plain teleport", config.ConsiderDirect, v => config.ConsiderDirect = v);
-            Check("Free destination", config.ConsiderFreeSlot, v => config.ConsiderFreeSlot = v);
-            Check("Favored slots", config.ConsiderFavoredSlots, v => config.ConsiderFavoredSlots = v);
+            Check("Making it your free destination", config.ConsiderFreeSlot, v => config.ConsiderFreeSlot = v);
+            Check("Making it a favored destination", config.ConsiderFavoredSlots, v => config.ConsiderFavoredSlots = v);
             Check("Return to home point", config.ConsiderReturn, v => config.ConsiderReturn = v);
             Check("Aetheryte tickets", config.ConsiderTickets, v => config.ConsiderTickets = v);
             Check("Estate / apartment teleports", config.ConsiderEstates, v => config.ConsiderEstates = v);
-            Check("Teleport to a neighbour, then walk in", config.ConsiderMultiLeg, v => config.ConsiderMultiLeg = v);
+            Check("Teleport to the zone next door, then walk in", config.ConsiderMultiLeg, v => config.ConsiderMultiLeg = v);
 
             ImGuiHelpers.ScaledDummy(4f);
             ImGui.TextUnformatted("Aetheryte tickets in your bags");
             ImGui.SameLine();
-            ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.70f, 1f), "(manual - Aetherpath does not read your inventory)");
+            ImGui.TextColored(Muted, "(type it in - Aetherpath does not read your inventory)");
             var tickets = config.AetheryteTickets;
             ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
             if (ImGui.InputInt("##ap_tickets", ref tickets))
@@ -111,8 +110,8 @@ public sealed class ConfigWindow : Window, IDisposable
         {
             Check("Show diagnostics counters", config.ShowDiagnostics, v => config.ShowDiagnostics = v);
             Check("Hide routes costing 1000 gil or more", config.HideTravelAbove999, v => config.HideTravelAbove999 = v);
-            Check("Include walk-in zones (no local aetheryte)", config.IncludeWalkInDestinations, v => config.IncludeWalkInDestinations = v);
-            Check("Compact number formatting", config.CompactNumbers, v => config.CompactNumbers = v);
+            Check("Also list zones you reach on foot (not attuned there, or city districts)", config.IncludeWalkInDestinations, v => config.IncludeWalkInDestinations = v);
+            Check("Thousands separators (1,234)", config.CompactNumbers, v => config.CompactNumbers = v);
 
             ImGui.TextUnformatted("Routes shown");
             var max = config.MaxRoutesShown;
@@ -128,6 +127,58 @@ public sealed class ConfigWindow : Window, IDisposable
         ImGui.Separator();
         ImGui.TextWrapped("Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you.");
         ImGui.TextWrapped($"Config v{config.Version} · live teleport entries: {this.plugin.CostModel.Entries.Count}");
+    }
+
+    /// <summary>
+    /// A searchable aetheryte list instead of a raw id box. 0 means "no pick": the game's own
+    /// value is used (or none, with auto-read off).
+    /// </summary>
+    private bool AetherytePicker(string label, string id, ref uint value)
+    {
+        var current = value;
+        var none = this.plugin.Configuration.AutoReadSlots ? "(game)" : "(none)";
+        var preview = current == 0
+            ? none
+            : Plugin.GameData.Get(current)?.Label ?? $"aetheryte {current}";
+
+        ImGui.TextUnformatted(label);
+        ImGui.SameLine(150 * ImGuiHelpers.GlobalScale);
+        ImGui.SetNextItemWidth(260 * ImGuiHelpers.GlobalScale);
+
+        var changed = false;
+        using var combo = ImRaii.Combo($"##{id}", preview, ImGuiComboFlags.HeightLarge);
+        if (!combo.Success)
+            return false;
+
+        if (ImGui.IsWindowAppearing())
+        {
+            this.pickerFilter = string.Empty;
+            ImGui.SetKeyboardFocusHere();
+        }
+
+        ImGui.SetNextItemWidth(-1);
+        ImGui.InputTextWithHint($"##{id}_filter", "Search...", ref this.pickerFilter, 64);
+
+        if (ImGui.Selectable(none, current == 0))
+        {
+            value = 0;
+            changed = true;
+        }
+
+        var filter = this.pickerFilter.Trim();
+        foreach (var a in Plugin.GameData.AllAetherytes
+                     .Where(a => a.IsAetheryte && !a.Invisible && a.TerritoryId != 0)
+                     .Where(a => filter.Length == 0 || a.Label.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                     .OrderBy(a => a.Label, StringComparer.OrdinalIgnoreCase))
+        {
+            if (ImGui.Selectable($"{a.Label}##{id}_{a.Id}", a.Id == current))
+            {
+                value = a.Id;
+                changed = true;
+            }
+        }
+
+        return changed;
     }
 
     private void Check(string label, bool current, Action<bool> apply)

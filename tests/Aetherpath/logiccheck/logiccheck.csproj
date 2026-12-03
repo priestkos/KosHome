@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="../../../Apps/Aetherpath/Core/SlotLogic.cs" Link="SlotLogic.cs" />
+    <Compile Include="../../../Apps/Aetherpath/Core/Models.cs" Link="Models.cs" />
     <!-- The Configuration.cs source check walks up from the output dir; the file now lives under Apps/. -->
     <None Include="../../../Apps/Aetherpath/Configuration.cs" Link="Configuration.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

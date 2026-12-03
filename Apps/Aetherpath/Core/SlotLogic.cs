@@ -4,8 +4,8 @@ using System.Linq;
 namespace KosHome.Apps.Aetherpath.Core;
 
 /// <summary>
-/// Pure slot-merge and pricing helpers with no Dalamud / Lumina dependency, so
-/// <c>tools/logiccheck</c> can exercise them without the game SDK.
+/// Pure slot-merge, pricing, walk-link and ranking helpers with no Dalamud / Lumina dependency
+/// (only Models.cs), so <c>tests/Aetherpath/logiccheck</c> can exercise them without the game SDK.
 /// </summary>
 public static class SlotLogic
 {
@@ -106,7 +106,8 @@ public static class SlotLogic
         bool isLive,
         bool isFree,
         bool isFavored,
-        bool baseIsExact)
+        bool baseIsExact,
+        uint unknownEstimate)
     {
         if (isLive)
             return (liveCost, baseCost != null || liveCost == 0, baseCost);
@@ -116,9 +117,10 @@ public static class SlotLogic
             return (0, true, baseline);
 
         // No base means the game reports this as its free destination (live 0); off that slot the
-        // fee is unknown, so estimate the fee cap rather than ranking it as free.
+        // fee is unknown. There is no fee cap to fall back on (Endwalker removed the 999 gil cap),
+        // so the caller passes an estimate - the dearest full price it can see - and it stays inexact.
         if (baseline == null)
-            return (UnknownCostEstimate, false, null);
+            return (unknownEstimate, false, null);
 
         if (isFavored)
             return (ApplyFavoured(baseline.Value), false, baseline);
@@ -126,23 +128,55 @@ public static class SlotLogic
         return ((uint)baseline.Value, baseIsExact, baseline);
     }
 
-    /// <summary>Upper-bound estimate for an unpriced destination: the 999 gil teleport fee cap (see InvertBase).</summary>
-    public const uint UnknownCostEstimate = 999;
+    /// <summary>
+    /// Estimate for a destination whose full price is unknown (the live free destination, moved off
+    /// in a what-if): the highest full price among the destinations we could price. Never 0, so an
+    /// unknown price is never ranked as free.
+    /// </summary>
+    public static uint UnknownCostEstimate(IEnumerable<long?> knownBaseCosts)
+    {
+        var max = knownBaseCosts.Where(c => c is > 0).Select(c => c!.Value).DefaultIfEmpty(1).Max();
+        return (uint)System.Math.Min(max, uint.MaxValue);
+    }
 
     /// <summary>
-    /// Aetheryte ids that count as walk/aethernet neighbours of a territory, using zone name
-    /// (PlaceNameZone) rather than the broader region name.
+    /// True when you can get from one territory to the other without another teleport: the same
+    /// territory, a zone exit between them (either direction), or a shared aethernet network
+    /// (city districts such as Limsa's Upper and Lower Decks).
+    /// </summary>
+    public static bool WalkLinked(
+        uint fromTerritory,
+        uint toTerritory,
+        System.Func<uint, uint, bool> exitBetween,
+        System.Func<uint, IReadOnlyCollection<byte>> aethernetGroups)
+    {
+        if (fromTerritory == 0 || toTerritory == 0)
+            return false;
+        if (fromTerritory == toTerritory)
+            return true;
+        if (exitBetween(fromTerritory, toTerritory) || exitBetween(toTerritory, fromTerritory))
+            return true;
+
+        var to = aethernetGroups(toTerritory);
+        return to.Count > 0 && aethernetGroups(fromTerritory).Any(g => g != 0 && to.Contains(g));
+    }
+
+    /// <summary>
+    /// Main aetherytes you could teleport to and then walk (or take the aethernet) into a
+    /// territory from: those in it, one zone exit away, or on the same aethernet network.
+    /// Region names (PlaceNameZone: "La Noscea", "Norvrandt") are deliberately not used - they
+    /// span many zones that do not touch.
     /// </summary>
     public static HashSet<uint> WalkInCandidateIds(
         uint territoryId,
-        string zoneName,
-        IEnumerable<(uint Id, uint TerritoryId, string ZoneName, bool IsAetheryte, bool Invisible)> aetherytes)
+        IEnumerable<(uint Id, uint TerritoryId, bool IsAetheryte, bool Invisible)> aetherytes,
+        System.Func<uint, uint, bool> exitBetween,
+        System.Func<uint, IReadOnlyCollection<byte>> aethernetGroups)
     {
         return aetherytes
             .Where(a => a.IsAetheryte
                         && !a.Invisible
-                        && (a.TerritoryId == territoryId
-                            || (zoneName.Length > 0 && a.ZoneName == zoneName)))
+                        && WalkLinked(a.TerritoryId, territoryId, exitBetween, aethernetGroups))
             .Select(a => a.Id)
             .ToHashSet();
     }
@@ -167,11 +201,36 @@ public static class SlotLogic
         if (!favoured)
             return liveCost;
 
-        // Favored destinations are billed at 50% of the fee (the 999 gil cap was applied before
-        // discounts). The game's rounding is undocumented, so this is an estimate: +-1 gil.
+        // Favored destinations are billed at 50% of the fee. The game's rounding is undocumented,
+        // so this is an estimate: +-1 gil.
         exact = false;
         return (long)liveCost * 2;
     }
+
+    /// <summary>
+    /// Order the priced options: routes you can take now (cheapest first), then partial legs, then
+    /// "make it your free / favored destination" advice, then options you cannot use (no tickets).
+    /// Duplicate rows (same mode, aetheryte and price) collapse to one.
+    /// </summary>
+    public static List<TravelOption> Rank(IEnumerable<TravelOption> options, bool hideAbove999, int maxShown)
+    {
+        var ranked = options
+            .GroupBy(o => (o.Mode, o.SelectionAetheryteId, o.GilCost))
+            .Select(g => g.First())
+            .OrderBy(o => !o.Feasible ? 3 : o.IsAdvice ? 2 : o.IsPartialLeg ? 1 : 0)
+            .ThenBy(o => o.GilCost)
+            .ThenBy(o => o.CostIsExact ? 0 : 1)
+            .ToList();
+
+        if (hideAbove999)
+            ranked = ranked.Where(o => o.GilCost < 1000 || o.IsPartialLeg).ToList();
+
+        return ranked.Take(System.Math.Max(1, maxShown)).ToList();
+    }
+
+    /// <summary>The price the "cheapest" star goes to: the lowest route you can take right now (advice rows never count).</summary>
+    public static long? CheapestNow(IEnumerable<TravelOption> plan)
+        => plan.Where(o => o.IsRouteNow).Select(o => (long?)o.GilCost).Min();
 
     /// <summary>Apply the game's favored-destination discount to an undiscounted price.</summary>
     public static uint ApplyFavoured(long baseCost) => (uint)(baseCost / 2);

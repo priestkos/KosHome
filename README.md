@@ -36,7 +36,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 
 | App | What it does |
 |---|---|
-| Aetherpath | Prices every way to get where you're going, and where your free and favored slots earn the most gil. |
+| Aetherpath | Prices every way to get where you're going, and where your free and favored destinations save the most gil. |
 | Calc14 | A fast, pretty calculator. |
 | Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |

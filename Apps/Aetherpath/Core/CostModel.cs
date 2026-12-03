@@ -16,8 +16,9 @@ namespace KosHome.Apps.Aetherpath.Core;
 ///    with your current free/favored configuration already applied. Ground truth.
 ///  * <see cref="Entry.BaseCost"/> - the price with no free/favored discount, derived by inverting
 ///    the discount. Exact for un-discounted entries. For a favored entry the game charges 50% of
-///    the fee (the fee cap is applied before discounts), so we double it; the game's rounding is
-///    not documented, so a favored-derived base can be off by 1 gil and is flagged as an estimate.
+///    the fee, so we double it; the game's rounding is not documented, so a favored-derived base
+///    can be off by 1 gil and is flagged as an estimate. (There is no fee cap any more: Endwalker
+///    removed the old 999 gil cap, and long trips now cost well over 1,000.)
 ///    For a free destination the game reports 0, so the undiscounted price is unknown - we say so
 ///    instead of inventing a number.
 ///
@@ -98,6 +99,9 @@ public sealed class CostModel
     public int UnknownCount { get; private set; }
 
     public int RefreshCount => this.refreshCount;
+
+    /// <summary>Stand-in price for a destination whose full price is unknown; see <see cref="SlotLogic.UnknownCostEstimate"/>.</summary>
+    public uint UnknownEstimate { get; private set; } = 1;
 
     public uint? CurrentFreeDestinationId => this.Entries.FirstOrDefault(e => e.IsFreeAetheryte)?.AetheryteId;
 
@@ -191,6 +195,7 @@ public sealed class CostModel
         }
 
         this.Entries.Sort((a, b) => Nullable.Compare(a.BaseCost, b.BaseCost));
+        this.UnknownEstimate = SlotLogic.UnknownCostEstimate(this.Entries.Where(e => !e.IsEstate).Select(e => e.BaseCost));
 
         this.HasLiveData = true;
     }

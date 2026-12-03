@@ -78,6 +78,7 @@ public sealed class Plugin : IKosApp
     {
 
         this.WindowSystem.RemoveAllWindows();
+        GameData.Dispose();
         this.mainWindow.Dispose();
         this.configWindow.Dispose();
 

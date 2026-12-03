@@ -21,14 +21,14 @@ public class Configuration : IPluginConfiguration
     /// <summary>Read free destination + favored destinations from the game instead of the overrides below.</summary>
     public bool AutoReadSlots { get; set; } = true;
 
-    /// <summary>Manual override: your OTP free destination (0 = none / unknown).</summary>
+    /// <summary>What-if pick: your free destination (needs a one-time password in game; 0 = use the game's).</summary>
     public uint OverrideFreeDestination { get; set; }
 
-    /// <summary>Manual override: favored destinations (0 = empty). Four slots once the Companion app unlock is on your account.</summary>
+    /// <summary>What-if picks: favored destinations (0 = use the game's). The fourth needs the Companion app unlock.</summary>
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] // else saved values append to the defaults on load
     public List<uint> OverrideFavored { get; set; } = new() { 0, 0, 0, 0 };
 
-    /// <summary>Manual override: home point for the Return leg (0 = none / unknown).</summary>
+    /// <summary>What-if pick: home point for Return (0 = use the game's).</summary>
     public uint OverrideHomePoint { get; set; }
 
     // ---- travel options considered ---------------------------------------
@@ -43,7 +43,7 @@ public class Configuration : IPluginConfiguration
     /// <summary>How many aetheryte tickets you're carrying. Manual on purpose - we don't touch your bags.</summary>
     public int AetheryteTickets { get; set; }
 
-    /// <summary>Include zones that need a walk-in / aethernet leg in the destination list.</summary>
+    /// <summary>List zones with no attuned aetheryte (and shard-only city districts) that an attuned aetheryte is a zone exit or aethernet hop from.</summary>
     public bool IncludeWalkInDestinations { get; set; } = true;
 
     // ---- display ----------------------------------------------------------

@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="../../../Apps/Aetherpath/Core/SlotLogic.cs" Link="SlotLogic.cs" />
+    <Compile Include="../../../Apps/Aetherpath/Core/Models.cs" Link="Models.cs" />
   </ItemGroup>
 
 </Project>
