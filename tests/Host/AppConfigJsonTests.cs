@@ -142,8 +142,8 @@ public class AppConfigJsonTests
         Assert.Equal((bool?)raw["SyncHotbars"] ?? true, c.SyncHotbars);
     }
 
-    /// <summary>Apps with a settings class named Configuration (Calc14 has none; CharacterSync keeps its old
-    /// CharacterSyncConfig and is tested above).</summary>
+    /// <summary>Apps with a settings class named Configuration. Calc14's is Calc14Config (round-tripped in
+    /// tests/Calc14); CharacterSync keeps its old CharacterSyncConfig and is tested above.</summary>
     public static IEnumerable<object[]> Apps() =>
         AppCatalog.All.Where(a => typeof(AppCatalog).Assembly.GetType($"KosHome.Apps.{a.Id}.Configuration") is not null)
                   .Select(a => new object[] { a.Id });

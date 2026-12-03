@@ -18,6 +18,7 @@
     <Compile Include="../../../Apps/VenueLedger/Venue.cs" />
     <Compile Include="../../../Apps/VenueLedger/Schedule.cs" />
     <Compile Include="FeatureTests.cs" />
+    <Compile Include="ReviewFixTests.cs" />
     <Compile Include="../../../Apps/VenueLedger/Alerts.cs" />
     <Compile Include="../../../Apps/VenueLedger/Worlds.cs" />
     <Compile Include="../../../Apps/VenueLedger/Import.cs" />

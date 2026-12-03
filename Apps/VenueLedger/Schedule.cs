@@ -280,6 +280,11 @@ public static class ClockText
     /// <summary>"24:00": the end of the day, accepted only as a closing time.</summary>
     public const int EndOfDay = 1440;
 
+    /// <summary>The error a time field's tooltip shows, or null when the text reads as a time. A closing field accepts
+    /// "24:00", as the board does.</summary>
+    public static string? FieldError(string? text, bool closing) =>
+        TryParse(text, out _, out var error, allowEndOfDay: closing) ? null : error;
+
     /// <summary><paramref name="allowEndOfDay"/>: "24:00" is accepted (as 1440) - only a closing time may say it.</summary>
     public static bool TryParse(string? text, out int minutes, out string error, bool allowEndOfDay = false)
     {
@@ -1008,7 +1013,8 @@ public static class Exporter
             var open = venue.OpenZone?.Trim() ?? string.Empty;
             var close = venue.CloseZone?.Trim() ?? string.Empty;
             if (open.Length == 0 && close.Length == 0) return string.Empty;
-            return string.Equals(open, close, StringComparison.OrdinalIgnoreCase) ? open : open + " -> " + close;
+            // An empty side is the system clock; the reader splits on "->" and reads it back as empty.
+            return string.Equals(open, close, StringComparison.OrdinalIgnoreCase) ? open : (open + " -> " + close).Trim();
         }
 
         var openZone = ZoneBook.Resolve(venue.OpenZone);

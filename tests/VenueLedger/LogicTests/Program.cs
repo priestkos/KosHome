@@ -56,6 +56,11 @@ internal static partial class Program
         UndoDelete();
         ImportExport();
         ImportListings();
+        ListingBacktracking();
+        TimeFieldErrors();
+        ExportSystemZone();
+        DeleteConfirmation();
+        NextTwelveHoursBoundary();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0

@@ -210,7 +210,7 @@ internal static partial class Program
         var board = Board.Build(venues, "Asia/Tokyo", now, true);
 
         string Names(ShowFilter show, string? tag = null, string? text = null, ListSort sort = ListSort.Ledger) =>
-            string.Join(",", ListView.Apply(board.Rows, show, tag, text, sort, now, Tokyo).Select(r => r.Venue.Name));
+            string.Join(",", ListView.Apply(board.Rows, show, tag, text, sort, now).Select(r => r.Venue.Name));
 
         Eq(Names(ShowFilter.All), "Charlie,Bravo,Alpha", "all, ledger order");
         Eq(Names(ShowFilter.OpenNow), "Alpha", "open now");
@@ -231,7 +231,7 @@ internal static partial class Program
         var late = FavJst("Echo", "09:00", favourite: false);
         late.CloseTime = "13:00";
         var near = Board.Build(new List<Venue> { morning, late }, "Asia/Tokyo", now, true);
-        Eq(string.Join(",", ListView.Apply(near.Rows, ShowFilter.Next12Hours, null, null, ListSort.Name, now, Tokyo).Select(r => r.Venue.Name)),
+        Eq(string.Join(",", ListView.Apply(near.Rows, ShowFilter.Next12Hours, null, null, ListSort.Name, now).Select(r => r.Venue.Name)),
             "Delta", "next 12 hours: 08:00 tomorrow (11h48) is in, 09:00 (12h48) is out");
         Eq(string.Join(",", ListView.AllTags(venues)), "bathhouse,café,club", "tag list for the picker");
     }

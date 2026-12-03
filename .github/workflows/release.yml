@@ -163,10 +163,24 @@ jobs:
 
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'latest.zip'))
           try {
+            # Exactly one plugin manifest (a .json at the zip root with an InternalName key) and no executables: a stale
+            # second plugin identity left in bin/ or a stray .exe stops the release instead of shipping.
+            $exeEntries = @($archive.Entries | Where-Object { $_.FullName -like '*.exe' })
+            if ($exeEntries.Count -gt 0) { throw "latest.zip must not contain .exe files: $(($exeEntries | ForEach-Object FullName) -join ', ')" }
+            $manifests = @($archive.Entries | Where-Object { $_.FullName -notmatch '[\\/]' -and $_.Name -like '*.json' } | Where-Object {
+              $jsonStream = $_.Open()
+              try { $jsonText = [System.IO.StreamReader]::new($jsonStream).ReadToEnd() } finally { $jsonStream.Dispose() }
+              try { $null -ne ($jsonText | ConvertFrom-Json -ErrorAction Stop).PSObject.Properties['InternalName'] } catch { $false }
+            })
+            if ($manifests.Count -ne 1) {
+              throw "latest.zip must hold exactly one plugin manifest; found $($manifests.Count): $(($manifests | ForEach-Object FullName) -join ', ')"
+            }
+
             $dllEntries = @($archive.Entries | Where-Object { $_.Name -like '*.dll' })
             if ($dllEntries.Count -eq 0) { throw 'No plugin .dll found inside latest.zip' }
 
-            # The zip also carries Penumbra.Api/Glamourer.Api DLLs, so the plugin DLL must be picked by name, never "first DLL".
+            # The zip also carries dependency DLLs (Penumbra.Api, Luna, Microsoft.Extensions.*, System.IO.Hashing), so the
+            # plugin DLL must be picked by name, never "first DLL".
             $assemblyBase = 'KosHome'
             $preferredDll = "$assemblyBase.dll"
             $dllEntry = $dllEntries | Where-Object { $_.Name -eq $preferredDll } | Select-Object -First 1
@@ -175,6 +189,9 @@ jobs:
             $manifestName = [System.IO.Path]::ChangeExtension($dllEntry.Name, '.json')
             $manifestEntry = $archive.Entries | Where-Object { $_.Name -eq $manifestName } | Select-Object -First 1
             if (-not $manifestEntry) { throw "Manifest $manifestName not found inside latest.zip" }
+            if ($manifestEntry.FullName -ne $manifests[0].FullName) {
+              throw "The plugin manifest is $($manifests[0].FullName), expected $manifestName at the zip root"
+            }
 
             $stream = $manifestEntry.Open()
             try {
