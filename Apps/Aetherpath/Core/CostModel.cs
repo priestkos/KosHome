@@ -30,8 +30,11 @@ namespace KosHome.Apps.Aetherpath.Core;
 ///
 /// The >1000 gil "growth is halved" step belongs to the base distance curve, not to the discount,
 /// so it is already inside whatever the game hands us here.
-/// Free company actions and squadron manuals also move the live price; a base derived from a live
-/// number inherits whatever modifiers were in force when it was read.
+/// Teleport discounts (the FC's Reduced Rates, Priority Aetheryte Pass) are already inside every live
+/// price, and so inside every base derived from one. Aetherpath also reads them from your status
+/// effects: that percentage is preferred when the live prices fit it, and it is the one used for prices
+/// the live list can't show (the leg after a Return, prices without the discount). It is never applied
+/// on top of a live-derived price.
 /// </summary>
 public sealed class CostModel
 {
@@ -59,6 +62,12 @@ public sealed class CostModel
 
         /// <summary>The exact favored price, when the fee formula checked out against the live list.</summary>
         public long? FavoredCost { get; set; }
+
+        /// <summary>True when <see cref="Fee"/> holds the formula's undiscounted fee from here (null = flat 999 territory).</summary>
+        public bool HasFee { get; set; }
+
+        /// <summary>The fee formula's base from where you stand, before favored halving and the bonus percentage.</summary>
+        public long? Fee { get; set; }
 
         public string Name { get; init; } = string.Empty;
         public string TerritoryName { get; init; } = string.Empty;
@@ -124,6 +133,21 @@ public sealed class CostModel
     /// <summary>The bonus percentage the live prices fit (100 = none).</summary>
     public int FeeMultiplier { get; private set; } = 100;
 
+    /// <summary>Teleport discounts on your status effects this refresh (empty = none; see <see cref="DiscountsReadable"/>).</summary>
+    public IReadOnlyList<FeeDiscount> Discounts { get; private set; } = Array.Empty<FeeDiscount>();
+
+    /// <summary>False when the status effects could not be read; the discount is then unknown.</summary>
+    public bool DiscountsReadable { get; private set; }
+
+    /// <summary>The discount the client works out from <see cref="Discounts"/> (0-100).</summary>
+    public int DiscountPercent { get; private set; }
+
+    /// <summary>
+    /// The bonus percentage for prices the live list can't show: the verified fit when the formula checked out,
+    /// else the one your status effects imply.
+    /// </summary>
+    public int PricingMultiplier => this.ExactPrices ? this.FeeMultiplier : TeleportFee.MultiplierFor(this.DiscountPercent);
+
     /// <summary>Stand-in price for a destination whose full price is unknown; see <see cref="SlotLogic.UnknownCostEstimate"/>.</summary>
     public uint UnknownEstimate { get; private set; } = 1;
 
@@ -169,6 +193,11 @@ public sealed class CostModel
             this.HasLiveData = false;
             return;
         }
+
+        var discounts = LiveState.FeeDiscounts();
+        this.DiscountsReadable = discounts != null;
+        this.Discounts = discounts ?? new List<FeeDiscount>();
+        this.DiscountPercent = TeleportFee.DiscountPercent(this.Discounts);
 
         var freeIds = ReadFreeDestinationFlags();
         var freeIdFromPlayer = ReadPlayerFreeAetheryteId();
@@ -252,20 +281,25 @@ public sealed class CostModel
             .ToList();
         this.FormulaChecked = pairs.Count;
 
-        // Needs at least one undiscounted price to pin the bonus percentage down.
+        // Needs at least one undiscounted price to pin the bonus percentage down. The percentage your status
+        // effects imply wins when it fits; otherwise every fitting percentage must price everything the same.
         var fits = pairs.Any(p => p.Item3 == 1) ? TeleportFee.FittingMultipliers(pairs) : new List<int>();
         var agree = fits.Count > 0 && priced.All(p =>
             fits.All(m => TeleportFee.Charge(p.Base, 1, m) == TeleportFee.Charge(p.Base, 1, fits[0])
                           && TeleportFee.Charge(p.Base, 2, m) == TeleportFee.Charge(p.Base, 2, fits[0])));
-        if (!agree)
+        int? statusMultiplier = this.DiscountsReadable ? TeleportFee.MultiplierFor(this.DiscountPercent) : null;
+        if (TeleportFee.PickMultiplier(fits, agree, statusMultiplier) is not { } multiplier)
         {
-            this.FormulaMismatches = pairs.Count(p => TeleportFee.Charge(p.Base, p.Item3, 100) != p.LiveCost);
+            var expected = statusMultiplier ?? 100;
+            this.FormulaMismatches = pairs.Count(p => TeleportFee.Charge(p.Base, p.Item3, expected) != p.LiveCost);
             return;
         }
 
-        this.FeeMultiplier = fits[0];
+        this.FeeMultiplier = multiplier;
         foreach (var (entry, fee) in priced)
         {
+            entry.HasFee = true;
+            entry.Fee = fee;
             entry.BaseCost = TeleportFee.Charge(fee, 1, this.FeeMultiplier);
             entry.FavoredCost = TeleportFee.Charge(fee, 2, this.FeeMultiplier);
             entry.BaseIsExact = true;
@@ -275,6 +309,32 @@ public sealed class CostModel
         this.EstimatedCount = this.Entries.Count(e => e.BaseCost != null && !e.BaseIsExact);
         this.UnknownCount = this.Entries.Count(e => e.BaseCost == null);
         this.ExactPrices = true;
+    }
+
+    /// <summary>
+    /// What a teleport to <paramref name="target"/> costs from another zone (after a Return, say), with your free and
+    /// favored destinations and the current discount. Exact when the fee formula matched every live price this
+    /// refresh; an estimate otherwise. Null for estates (their fee is not in the formula) or without the fee sheets.
+    /// </summary>
+    public (uint Cost, bool Exact, uint? WithoutDiscount)? PriceFrom(uint fromTerritory, Entry target, SlotState slots)
+    {
+        if (target.IsEstate || fromTerritory == 0 || !Plugin.GameData.HasFeeSheets)
+            return null;
+
+        var fee = Plugin.GameData.TeleportBase(fromTerritory, target.TerritoryId);
+        var free = slots.IsFree(target.AetheryteId);
+        var favored = slots.IsFavored(target.AetheryteId);
+        var cost = TeleportFee.Price(fee, free, favored, this.PricingMultiplier);
+        var plain = TeleportFee.Price(fee, free, favored, 100);
+        return ((uint)cost, this.ExactPrices, plain > cost ? (uint)plain : null);
+    }
+
+    /// <summary>What a teleport from here would cost with no discount on (null when there is none, or it's not known exactly).</summary>
+    public uint? WithoutDiscount(Entry target, SlotState slots)
+    {
+        if (!this.ExactPrices || this.FeeMultiplier >= 100 || !target.HasFee || slots.IsFree(target.AetheryteId))
+            return null;
+        return (uint)TeleportFee.Price(target.Fee, false, slots.IsFavored(target.AetheryteId), 100);
     }
 
     /// <summary>Reads the free-destination aetheryte id from <c>IPlayerState</c> when available.</summary>

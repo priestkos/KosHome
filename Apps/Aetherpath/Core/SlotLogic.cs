@@ -234,6 +234,20 @@ public static class SlotLogic
     }
 
     /// <summary>The price the "cheapest" star goes to: the lowest route you can take right now (advice rows never count).</summary>
+    /// <summary>
+    /// A stable sort for the route table: by <paramref name="key"/> up or down, rows without a key (no time,
+    /// advice rows for gil) last either way, ties in the planner's own order.
+    /// </summary>
+    public static List<TravelOption> SortBy(IReadOnlyList<TravelOption> plan, Func<TravelOption, long?> key, bool ascending)
+    {
+        var keyed = plan.Select((o, i) => (Option: o, Index: i, Key: key(o))).ToList();
+        var known = keyed.Where(x => x.Key != null);
+        var ordered = ascending
+            ? known.OrderBy(x => x.Key).ThenBy(x => x.Index)
+            : known.OrderByDescending(x => x.Key).ThenBy(x => x.Index);
+        return ordered.Concat(keyed.Where(x => x.Key == null)).Select(x => x.Option).ToList();
+    }
+
     public static long? CheapestNow(IEnumerable<TravelOption> plan)
         => plan.Where(o => o.IsRouteNow).Select(o => (long?)o.GilCost).Min();
 

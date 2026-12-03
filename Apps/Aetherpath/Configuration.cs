@@ -58,5 +58,8 @@ public class Configuration : IPluginConfiguration
     public bool HideTravelAbove999 { get; set; }
     public int MaxRoutesShown { get; set; } = 8;
 
+    /// <summary>Bumped by "Reset columns": a new table id makes ImGui forget the saved widths, order, hidden columns and sort.</summary>
+    public int RouteTableLayout { get; set; }
+
     public void Save() => AppConfig.Save(Plugin.PluginInterface, "Aetherpath", this);
 }

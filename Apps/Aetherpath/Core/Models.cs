@@ -67,6 +67,12 @@ public sealed class TravelOption
 
     public List<string> Steps { get; } = new();
 
+    /// <summary>Each priced leg of a journey with more than one (Return, then teleport on), in order; empty otherwise.</summary>
+    public List<TravelLeg> Legs { get; } = new();
+
+    /// <summary>What this route would cost with no teleport discount (Reduced Rates) on; null when it's the same or not known.</summary>
+    public uint? WithoutDiscountCost { get; set; }
+
     public string Requirement { get; set; } = string.Empty;
 
     public string Note { get; set; } = string.Empty;
@@ -123,6 +129,9 @@ public sealed class TravelOption
         _ => this.Mode.ToString(),
     };
 }
+
+/// <summary>One leg of a journey: what you do, and the gil it costs (exact or an estimate).</summary>
+public sealed record TravelLeg(string Text, uint Gil, bool Exact);
 
 public enum TravelMode
 {

@@ -139,7 +139,7 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.SameLine();
             ImGui.TextColored(Muted, $"live entries: {model.Entries.Count}, exact: {model.ExactCount}, estimated: {model.EstimatedCount}, unpriced: {model.UnknownCount}, zone links: {(Plugin.GameData.ExitsReady ? Plugin.GameData.ExitLinkCount.ToString(CultureInfo.InvariantCulture) : "loading")}");
             ImGui.TextColored(Muted, model.ExactPrices
-                ? $"fee formula: matches all {model.FormulaChecked} live prices{(model.FeeMultiplier != 100 ? $" (bonus {model.FeeMultiplier}%)" : string.Empty)}"
+                ? $"fee formula: matches all {model.FormulaChecked} live prices{(model.FeeMultiplier != 100 ? $" (bonus {model.FeeMultiplier}%)" : string.Empty)}; status discount: {(model.DiscountsReadable ? $"{model.DiscountPercent}%" : "unreadable")}"
                 : $"fee formula: not used ({(model.FormulaChecked == 0 ? "nothing to check it against" : $"{model.FormulaMismatches} of {model.FormulaChecked} live prices differ")})");
         }
     }
@@ -186,6 +186,8 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGui.SameLine();
         ImGui.TextColored(Muted, $"| {request.Tickets} ticket{(request.Tickets == 1 ? string.Empty : "s")}{(request.TicketsFromBags ? string.Empty : " (typed in)")}");
+
+        this.DrawDiscountBadge(model);
 
         ImGui.SameLine();
         var freeLabel = slots.FreeDestinationId is { } f && model.Get(f) is { } fe ? fe.Label : "not set";
@@ -405,88 +407,44 @@ public sealed class MainWindow : Window, IDisposable
         {
             ImGui.TextColored(Bad, "Nothing to price: you have no attuned aetheryte in that zone or next to it.");
         }
-        else if (ImGui.BeginTable("ap_routes", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp))
+        else if (ImGui.BeginTable($"ap_routes##{config.RouteTableLayout}", 5, RouteTableFlags))
         {
-            ImGui.TableSetupColumn("Route", ImGuiTableColumnFlags.WidthStretch, 0.40f);
-            ImGui.TableSetupColumn("Gil", ImGuiTableColumnFlags.WidthFixed, 70f * ImGuiHelpers.GlobalScale);
-            ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, 80f * ImGuiHelpers.GlobalScale);
-            ImGui.TableSetupColumn("Saves", ImGuiTableColumnFlags.WidthFixed, 70f * ImGuiHelpers.GlobalScale);
-            ImGui.TableSetupColumn("What it needs", ImGuiTableColumnFlags.WidthStretch, 0.34f);
+            // Widths, order, hidden columns and the sort are kept by ImGui in Dalamud's UI settings file.
+            ImGui.TableSetupColumn("Route", ImGuiTableColumnFlags.WidthStretch | ImGuiTableColumnFlags.NoHide | ImGuiTableColumnFlags.NoSort, 0.40f);
+            ImGui.TableSetupColumn("Gil", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortAscending, 70f * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortAscending, 80f * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("Saves", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortDescending, 70f * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("What it needs", ImGuiTableColumnFlags.WidthStretch | ImGuiTableColumnFlags.NoSort, 0.34f);
+            ImGui.TableSetupScrollFreeze(0, 1);
 
             ImGui.TableHeadersRow();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Drag edges to resize, drag headers to move, click Gil, Time or Saves to sort, right-click to hide or show columns.");
 
             var best = SlotLogic.CheapestNow(plan);
             var quickest = SlotLogic.QuickestNow(plan);
 
-            foreach (var option in plan)
+            foreach (var option in SortedRows(plan))
             {
                 ImGui.TableNextRow();
 
-                ImGui.TableSetColumnIndex(0);
-                var isBest = option.IsRouteNow && option.GilCost == best;
-                var isQuickest = option.IsRouteNow && quickest != null && option.Seconds == quickest;
-                var routeColor = option.Unaffordable ? Bad : !option.Feasible || option.IsAdvice ? Muted : isBest ? Good : (Vector4?)null;
-                PushText(routeColor);
-                ImGui.TextUnformatted(option.ModeLabel + (isBest ? "  ★ cheapest" : string.Empty) + (isQuickest ? "  » quickest" : string.Empty));
-                PopText(routeColor);
-                var showTooltip = ImGui.IsItemHovered();
+                if (ImGui.TableSetColumnIndex(0))
+                    this.DrawRouteCell(config, option, best, quickest);
 
-                if (option.SelectionLabel.Length > 0 && option.Mode is not (TravelMode.Direct or TravelMode.AlreadyHere))
+                if (ImGui.TableSetColumnIndex(1))
+                    this.DrawGilCell(config, option);
+
+                if (ImGui.TableSetColumnIndex(2))
+                    this.DrawTime(option);
+
+                if (ImGui.TableSetColumnIndex(3))
+                    DrawSavesCell(config, option);
+
+                if (ImGui.TableSetColumnIndex(4))
                 {
-                    ImGui.TextColored(Muted, $"  via {option.SelectionLabel}");
-                    showTooltip = showTooltip || ImGui.IsItemHovered();
-                }
-
-                if (showTooltip)
-                {
-                    var lines = new List<string>(option.Steps);
-                    if (option.Note.Length > 0)
-                        lines.Add(option.Note);
-                    if (lines.Count > 0)
-                        ImGui.SetTooltip(string.Join("\n", lines));
-                }
-
-                ImGui.TableSetColumnIndex(1);
-                ImGui.PushStyleColor(ImGuiCol.Text, option.IsAdvice || !option.Feasible ? Muted : option.GilCost == 0 ? Good : Gold);
-                ImGui.TextUnformatted(option.GilCost == 0 ? "0 (free)" : FormatGil(config, option.GilCost));
-                ImGui.PopStyleColor();
-                if (!option.CostIsExact)
-                {
-                    ImGui.SameLine();
-                    ImGui.TextColored(Muted, "~");
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Estimate: Aetherpath's copy of the game's fee formula didn't match the live prices here (inside a house, for example), so favored prices can be 1 gil off and an unknown full price uses your dearest destination as a stand-in.");
-                }
-
-                if (option.IsAdvice)
-                    ImGui.TextColored(Muted, "later trips");
-
-                if (option.ConsumesTicket)
-                {
-                    ImGui.SameLine();
-                    ImGui.TextColored(Muted, "+1 ticket");
-                }
-
-                ImGui.TableSetColumnIndex(2);
-                this.DrawTime(option);
-
-                ImGui.TableSetColumnIndex(3);
-                if (option.Savings > 0)
-                {
-                    ImGui.TextColored(option.IsAdvice ? Muted : Good, $"-{FormatGil(config, option.Savings)}");
-                    if (option.IsAdvice)
-                        ImGui.TextColored(Muted, "a trip");
-                }
-                else
-                {
-                    ImGui.TextColored(Muted, option.Mode == TravelMode.AlreadyHere ? "-" : "full price");
-                }
-
-                ImGui.TableSetColumnIndex(4);
-                ImGui.TextWrapped(option.Requirement.Length > 0 ? option.Requirement : "-");
-                if (option.IsPartialLeg)
-                {
-                    ImGui.TextColored(Muted, "first leg only");
+                    ImGui.TextWrapped(option.Requirement.Length > 0 ? option.Requirement : "-");
+                    if (option.IsPartialLeg)
+                        ImGui.TextColored(Muted, "first leg only");
                 }
             }
 
@@ -495,6 +453,145 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGuiHelpers.ScaledDummy(8f);
         this.DrawSlotAdvice(advice, model, slots, config);
+    }
+
+    private const ImGuiTableFlags RouteTableFlags =
+        ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp
+        | ImGuiTableFlags.Resizable | ImGuiTableFlags.Reorderable | ImGuiTableFlags.Hideable
+        | ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate;
+
+    /// <summary>
+    /// The plan in the order the table's sort asks for (Gil, Time or Saves); unsorted = Aetherpath's own ranking.
+    /// Ties keep the ranking; a route with no time sorts last either way.
+    /// </summary>
+    private static IEnumerable<TravelOption> SortedRows(List<TravelOption> plan)
+    {
+        var specs = ImGui.TableGetSortSpecs();
+        if (specs.IsNull || specs.SpecsCount == 0)
+            return plan;
+
+        var spec = specs.Specs;
+        var ascending = spec.SortDirection != ImGuiSortDirection.Descending;
+        return spec.ColumnIndex switch
+        {
+            1 => SlotLogic.SortBy(plan, o => o.IsAdvice ? null : o.GilCost, ascending),
+            2 => SlotLogic.SortBy(plan, o => o.Seconds, ascending),
+            3 => SlotLogic.SortBy(plan, o => o.Savings, ascending),
+            _ => plan,
+        };
+    }
+
+    private void DrawRouteCell(Configuration config, TravelOption option, long? best, int? quickest)
+    {
+        var isBest = option.IsRouteNow && option.GilCost == best;
+        var isQuickest = option.IsRouteNow && quickest != null && option.Seconds == quickest;
+        var routeColor = option.Unaffordable ? Bad : !option.Feasible || option.IsAdvice ? Muted : isBest ? Good : (Vector4?)null;
+        PushText(routeColor);
+        ImGui.TextUnformatted(option.ModeLabel + (isBest ? "  ★ cheapest" : string.Empty) + (isQuickest ? "  » quickest" : string.Empty));
+        PopText(routeColor);
+        var showTooltip = ImGui.IsItemHovered();
+
+        if (option.SelectionLabel.Length > 0 && option.Legs.Count < 2 && option.Mode is not (TravelMode.Direct or TravelMode.AlreadyHere))
+        {
+            ImGui.TextColored(Muted, $"  via {option.SelectionLabel}");
+            showTooltip = showTooltip || ImGui.IsItemHovered();
+        }
+
+        if (showTooltip)
+        {
+            var lines = new List<string>(option.Steps);
+            if (option.Note.Length > 0)
+                lines.Add(option.Note);
+            if (lines.Count > 0)
+                ImGui.SetTooltip(string.Join("\n", lines));
+        }
+
+        // Every leg of a multi-leg journey, priced.
+        for (var i = 0; i < option.Legs.Count; i++)
+        {
+            var leg = option.Legs[i];
+            ImGui.TextColored(Muted, $"  {i + 1}. {leg.Text}: {(leg.Gil == 0 ? "0 gil" : $"{(leg.Exact ? string.Empty : "~")}{FormatGil(config, leg.Gil)} gil")}");
+        }
+    }
+
+    private void DrawGilCell(Configuration config, TravelOption option)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, option.IsAdvice || !option.Feasible ? Muted : option.GilCost == 0 ? Good : Gold);
+        ImGui.TextUnformatted(option.GilCost == 0 ? "0 (free)" : FormatGil(config, option.GilCost));
+        ImGui.PopStyleColor();
+        if (!option.CostIsExact)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Muted, "~");
+            if (ImGui.IsItemHovered() && option.Legs.Count > 1)
+                ImGui.SetTooltip("Estimate: the teleport after the Return is worked out with Aetherpath's copy of the game's fee formula, which couldn't be checked against your Teleport window here (inside a house, for example).");
+            else if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Estimate: Aetherpath's copy of the game's fee formula didn't match the live prices here (inside a house, for example), so favored prices can be 1 gil off and an unknown full price uses your dearest destination as a stand-in.");
+        }
+
+        if (option.IsAdvice)
+            ImGui.TextColored(Muted, "later trips");
+
+        if (option.ConsumesTicket)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Muted, "+1 ticket");
+        }
+
+        if (option.WithoutDiscountCost is { } plain && plain > option.GilCost)
+        {
+            ImGui.TextColored(Muted, $"was {FormatGil(config, plain)}");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Without your teleport discount (Reduced Rates) this would cost {FormatGil(config, plain)} gil. It is already taken off the price above.");
+        }
+    }
+
+    private static void DrawSavesCell(Configuration config, TravelOption option)
+    {
+        if (option.Savings > 0)
+        {
+            ImGui.TextColored(option.IsAdvice ? Muted : Good, $"-{FormatGil(config, option.Savings)}");
+            if (option.IsAdvice)
+                ImGui.TextColored(Muted, "a trip");
+        }
+        else
+        {
+            ImGui.TextColored(Muted, option.Mode == TravelMode.AlreadyHere ? "-" : "full price");
+        }
+    }
+
+    /// <summary>"| Reduced Rates -30% (13 h left)" when a discount is on, or a warning when live prices show one it can't name.</summary>
+    private void DrawDiscountBadge(CostModel model)
+    {
+        if (model.DiscountPercent > 0)
+        {
+            // The pot the client uses: a non-FC discount wins outright, else the FC buffs.
+            var counted = model.Discounts.Any(d => !d.IsFcBuff && d.Percent != 0)
+                ? model.Discounts.Where(d => !d.IsFcBuff).ToList()
+                : model.Discounts.Where(d => d.IsFcBuff).ToList();
+            var names = string.Join(" + ", counted.Select(d => d.Name).Distinct());
+            var left = counted.Where(d => d.SecondsLeft > 0).Select(d => d.SecondsLeft).DefaultIfEmpty(0).Min();
+            ImGui.SameLine();
+            ImGui.TextColored(Good, $"| {names} -{model.DiscountPercent}%{(left > 0 ? $" ({TravelTime.Format((int)left)} left)" : string.Empty)}");
+            if (ImGui.IsItemHovered())
+            {
+                var check = model.ExactPrices
+                    ? model.FeeMultiplier == TeleportFee.MultiplierFor(model.DiscountPercent)
+                        ? "Your Teleport window's prices match it."
+                        : $"But your Teleport window's prices fit {100 - model.FeeMultiplier}% off, and Aetherpath uses that."
+                    : "Aetherpath could not check it against your Teleport window here.";
+                var ignored = model.Discounts.Except(counted).ToList();
+                var note = ignored.Count > 0 ? $"\n{string.Join(", ", ignored.Select(d => d.Name).Distinct())} does not stack with it: the game counts only one." : string.Empty;
+                ImGui.SetTooltip($"Teleport fees are {model.DiscountPercent}% lower while this lasts. The game's own prices already include it; Aetherpath uses it too for prices it works out itself (the teleport after a Return). {check}{note}");
+            }
+        }
+        else if (model.ExactPrices && model.FeeMultiplier < 100)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Gold, $"| fees -{100 - model.FeeMultiplier}%");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Your Teleport window's prices are discounted, but no discount shows on your status effects (a campaign, perhaps). Aetherpath prices with what the window shows.");
+        }
     }
 
     /// <summary>"5 s", "3 min" plus the loading screens; unknown walks say so instead of guessing.</summary>

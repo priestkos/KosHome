@@ -120,7 +120,51 @@ public static class TeleportFee
 
         return result;
     }
+
+    /// <summary>Status sheet ParamEffect of every status that discounts teleport fees (Reduced Rates, Priority Aetheryte Pass).</summary>
+    public const byte DiscountParamEffect = 15;
+
+    /// <summary>
+    /// The teleport discount the client works out from your status effects (read-only disassembly, client 2026.11.25):
+    /// it adds up the live Param of every ParamEffect-15 status in two pots split by Status.IsFcBuff. A non-FC discount
+    /// (Priority Aetheryte Pass) wins outright when its pot is not zero; otherwise the FC pot (Reduced Rates I-III:
+    /// 20/30/40%) counts if positive. They don't stack. Clamped to 0-100.
+    /// </summary>
+    public static int DiscountPercent(IEnumerable<FeeDiscount> discounts)
+    {
+        int other = 0, fc = 0;
+        foreach (var d in discounts)
+        {
+            if (d.IsFcBuff)
+                fc += d.Percent;
+            else
+                other += d.Percent;
+        }
+
+        return Math.Clamp(other != 0 ? other : Math.Max(0, fc), 0, 100);
+    }
+
+    /// <summary>The bonus percentage a discount turns into: 100 - discount.</summary>
+    public static int MultiplierFor(int discountPercent) => 100 - Math.Clamp(discountPercent, 0, 100);
+
+    /// <summary>
+    /// Which bonus percentage to price with. The one read from your status effects, when the live prices fit it;
+    /// else the live prices' own fit when every fitting percentage prices everything the same; else none (estimates).
+    /// </summary>
+    public static int? PickMultiplier(IReadOnlyList<int> fits, bool fitsAgree, int? statusMultiplier)
+    {
+        if (statusMultiplier is { } sm && fits.Contains(sm))
+            return sm;
+        return fitsAgree && fits.Count > 0 ? fits[0] : null;
+    }
+
+    /// <summary>A teleport priced with the formula: 0 for the free destination, half (floored) when favored, then the bonus.</summary>
+    public static long Price(long? baseFee, bool free, bool favored, int multiplierPercent)
+        => free ? 0 : Charge(baseFee, favored ? 2 : 1, multiplierPercent);
 }
+
+/// <summary>An active status that discounts teleport fees; Percent is its live Param.</summary>
+public readonly record struct FeeDiscount(uint StatusId, string Name, int Percent, bool IsFcBuff, float SecondsLeft);
 
 /// <summary>Travel time: casts, loading screens and the walk, from sourced numbers only.</summary>
 public static class TravelTime

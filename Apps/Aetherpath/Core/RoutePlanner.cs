@@ -79,6 +79,7 @@ public sealed class RoutePlanner
                             ? "one of your favored destinations"
                             : "nothing extra",
                 };
+                direct.WithoutDiscountCost = model.WithoutDiscount(target, slots);
                 direct.Steps.Add($"Open Teleport and pick {target.Label}.");
                 if (target.IsFreeAetheryte)
                     direct.Steps.Add("This is your free destination, so the fee is already 0.");
@@ -104,7 +105,14 @@ public sealed class RoutePlanner
             }
 
             if (config.ConsiderReturn && isPaymentTarget && slots.HomePointId is { } home)
-                options.AddRange(BuildReturnOptions(target, home, fullPrice, trip));
+            {
+                // Two targets in one zone can land on the same onward aetheryte; list each journey once.
+                foreach (var ret in BuildReturnOptions(target, home, fullPrice, trip, model, slots, request))
+                {
+                    if (!options.Any(o => o.Mode == TravelMode.Return && o.SelectionAetheryteId == ret.SelectionAetheryteId && o.GilCost == ret.GilCost))
+                        options.Add(ret);
+                }
+            }
 
             if (config.ConsiderEstates)
                 options.AddRange(this.BuildEstateOptions(target, slots, model, unknownEstimate, trip));
@@ -269,11 +277,12 @@ public sealed class RoutePlanner
         return option;
     }
 
-    private static IEnumerable<TravelOption> BuildReturnOptions(CostModel.Entry target, uint homeId, long fullPrice, Trip trip)
+    private static IEnumerable<TravelOption> BuildReturnOptions(CostModel.Entry target, uint homeId, long fullPrice, Trip trip, CostModel model, SlotState slots, PlanRequest request)
     {
         var home = Plugin.GameData.Get(homeId);
         var homeLabel = home?.Name ?? $"aetheryte {homeId}";
         var fromHome = home != null ? trip.Walk(home.TerritoryId, Plugin.GameData.PositionOf(homeId)) : (null, 0);
+        var returnLeg = new TravelLeg($"Return to {homeLabel}", 0, true);
 
         if (homeId == target.AetheryteId)
         {
@@ -288,6 +297,7 @@ public sealed class RoutePlanner
                 Requirement = "Return off cooldown",
             };
             same.Steps.Add($"Return to {homeLabel}: no gil.");
+            AddWalkStep(same, fromHome, trip, request);
             same.Note = "Return has a 15 minute recast and ignores distance.";
             SetTime(same, TravelTime.CastSeconds, 1, fromHome);
             yield return same;
@@ -309,6 +319,7 @@ public sealed class RoutePlanner
                 Requirement = "Return off cooldown, then a walk",
             };
             walk.Steps.Add($"Return to {homeLabel} (no gil), then walk or take the aethernet to {target.Label}.");
+            AddWalkStep(walk, fromHome, trip, request);
             walk.Note = sameZone
                 ? "Your home point is in the same zone: no gil, just the recast and the walk."
                 : "Your home point is one zone exit (or one aethernet hop) away: no gil, just the recast and the walk.";
@@ -317,7 +328,57 @@ public sealed class RoutePlanner
             yield break;
         }
 
-        // Otherwise Return is only the first leg - prices from home are not knowable from here.
+        // Otherwise: Return, then teleport on from the home point. Teleport fees depend on where you stand, so the
+        // live list (priced from here) can't say what that second teleport costs; the fee formula can. Land on the
+        // target itself or on an aetheryte next to it, whichever is cheaper from home (then quicker).
+        var onward = home == null
+            ? default
+            : new[] { target.AetheryteId }
+                .Concat(Plugin.GameData.WalkNeighbours(target.AetheryteId))
+                .Distinct()
+                .Select(id => model.Get(id))
+                .Where(e => e != null && !e.IsEstate && e.TerritoryId != home.TerritoryId)
+                .Select(e => (Landing: e!, Price: model.PriceFrom(home.TerritoryId, e!, slots), Walk: trip.Walk(e!.TerritoryId, Plugin.GameData.PositionOf(e.AetheryteId))))
+                .Where(x => x.Price != null)
+                .OrderBy(x => x.Price!.Value.Cost)
+                .ThenBy(x => x.Walk.Yalms ?? double.MaxValue)
+                .FirstOrDefault();
+
+        if (home != null && onward.Landing is { } landing && onward.Price is { } price)
+        {
+            var homeZone = Plugin.GameData.TerritoryName(home.TerritoryId);
+            var option = new TravelOption
+            {
+                Mode = TravelMode.Return,
+                GilCost = price.Cost,
+                CostIsExact = price.Exact,
+                BaselineCost = fullPrice,
+                SelectionLabel = landing.Label,
+                SelectionAetheryteId = landing.AetheryteId,
+                WithoutDiscountCost = price.WithoutDiscount,
+                Requirement = $"Return off cooldown, then a {(price.Exact ? string.Empty : "~")}{price.Cost:N0} gil teleport from {homeZone}",
+            };
+
+            var about = price.Exact ? string.Empty : "about ";
+            option.Legs.Add(returnLeg);
+            option.Legs.Add(new TravelLeg($"Teleport to {landing.Label}", price.Cost, price.Exact));
+            option.Steps.Add($"1. Return to {homeLabel}: no gil, 5 s cast.");
+            option.Steps.Add($"2. From there, teleport to {landing.Label}: {about}{price.Cost:N0} gil{(slots.IsFree(landing.AetheryteId) ? " (your free destination)" : slots.IsFavored(landing.AetheryteId) ? " (favored, half price)" : string.Empty)}. From here it would be {(landing.LiveCost == 0 ? "free" : $"{landing.LiveCost:N0} gil")}.");
+            if (onward.Walk.Yalms is { } yalms && yalms >= 1)
+            {
+                option.Legs.Add(new TravelLeg($"Walk ~{yalms:N0} yalms", 0, true));
+                option.Steps.Add($"3. Then about {yalms:N0} yalms (straight line) to {(request.FlagPosition != null ? "the flag" : request.Label)}: ~{TravelTime.Format(TravelTime.WalkSeconds(yalms))} on foot.");
+            }
+
+            option.Note = price.Exact
+                ? $"The second teleport is priced from {homeZone} with the game's fee formula, which matched every price in your Teleport window here. Return has a 15 minute recast."
+                : $"Estimate: the second teleport is priced from {homeZone} with the game's fee formula, which could not be checked against your Teleport window here. Return has a 15 minute recast.";
+            SetTime(option, 2 * TravelTime.CastSeconds, 2, onward.Walk);
+            yield return option;
+            yield break;
+        }
+
+        // No fee formula to price the onward leg with: Return is only the first leg.
         var partial = new TravelOption
         {
             Mode = TravelMode.Return,
@@ -329,8 +390,9 @@ public sealed class RoutePlanner
             IsPartialLeg = true,
             Requirement = "Return off cooldown",
         };
+        partial.Legs.Add(returnLeg);
         partial.Steps.Add($"Return to {homeLabel} for free, then teleport onward to {target.Label}.");
-        partial.Note = "Only the first leg is priced: teleport fees depend on where you are standing, so Aetherpath re-prices the rest once you land.";
+        partial.Note = "Only the first leg is priced: the game's fee sheets could not be read, and teleport fees depend on where you are standing.";
         SetTime(partial, TravelTime.CastSeconds, 1, (null, 0));
         yield return partial;
     }
@@ -386,6 +448,7 @@ public sealed class RoutePlanner
                 SelectionAetheryteId = neighbour.AetheryteId,
                 Requirement = sameZone ? "then walk across the zone" : "then walk into the next zone",
             };
+            option.WithoutDiscountCost = model.WithoutDiscount(neighbour, slots);
             option.Steps.Add($"Teleport to {neighbour.Label} ({cost:N0} gil), then walk or take the aethernet to {(request.FlagPosition != null ? "the flag" : target.Label)}.");
             var walk = trip.Walk(neighbour.TerritoryId, Plugin.GameData.PositionOf(neighbour.AetheryteId));
             AddWalkStep(option, walk, trip, request);

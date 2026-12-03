@@ -510,5 +510,101 @@ void Ok(string message) => Console.WriteLine($"ok: {message}");
         Ok("MarkUnaffordable: rows above your gil drop to the bottom; tickets, advice and unknown gil untouched; quickest skips them");
 }
 
+// ---- Teleport discounts: Reduced Rates and Priority Aetheryte Pass ----------------------
+// Client 2026.11.25 (read-only disassembly): Param of every Status with ParamEffect 15 is summed in two pots split by
+// Status.IsFcBuff; a non-FC pot that isn't 0 wins outright, else the FC pot if positive; clamped 0-100.
+// Sheets: Status 364 "Reduced Rates" (IsFcBuff), 1061 "Priority Aetheryte Pass" (not); CompanyAction 16/46/76 = 20/30/40%.
+{
+    FeeDiscount Rr(int pct) => new(364, "Reduced Rates", pct, true, 3600);
+    FeeDiscount Pass(int pct) => new(1061, "Priority Aetheryte Pass", pct, false, 600);
+
+    var cases = new (string Name, FeeDiscount[] On, int Want)[]
+    {
+        ("none", Array.Empty<FeeDiscount>(), 0),
+        ("Reduced Rates (20%)", new[] { Rr(20) }, 20),
+        ("Reduced Rates III (40%)", new[] { Rr(40) }, 40),
+        ("Pass 40% + RR 30% (pass wins, no stacking)", new[] { Rr(30), Pass(40) }, 40),
+        ("Pass 0 + RR 30% (empty pass pot falls through)", new[] { Rr(30), Pass(0) }, 30),
+        ("negative FC pot", new[] { Rr(-10) }, 0),
+        ("over 100", new[] { Pass(70), Pass(60) }, 100),
+    };
+    var wrong = cases.Where(c => TeleportFee.DiscountPercent(c.On) != c.Want)
+        .Select(c => $"{c.Name}: {TeleportFee.DiscountPercent(c.On)} want {c.Want}").ToList();
+    if (wrong.Count > 0 || TeleportFee.MultiplierFor(30) != 70 || TeleportFee.MultiplierFor(150) != 0 || TeleportFee.MultiplierFor(-5) != 100)
+        Fail($"DiscountPercent: {string.Join("; ", wrong)} / MultiplierFor {TeleportFee.MultiplierFor(30)} {TeleportFee.MultiplierFor(150)} {TeleportFee.MultiplierFor(-5)}");
+    else
+        Ok($"DiscountPercent: {cases.Length} cases (no buff, RR I/III, Pass overrides RR, empty Pass falls through, clamps); multiplier = 100 - discount");
+
+    // Costa del Sol -> Kugane: 1,442 full. Reduced Rates 20%: 1,153; favored 721 -> 576; free 0; flat-999 territory 799.
+    var p80 = (TeleportFee.Price(1442, false, false, 80), TeleportFee.Price(1442, false, true, 80), TeleportFee.Price(1442, true, true, 80), TeleportFee.Price(null, false, true, 80));
+    if (p80 != (1153, 576, 0, 799))
+        Fail($"Price at 80%: {p80}");
+    else
+        Ok("Price with Reduced Rates 20%: Kugane 1,442 -> 1,153, favored 576 (halved first, then 80%), free 0, flat 999 -> 799");
+
+    // The live list already has the discount in it: fitting it finds the status percentage, and picking prefers it.
+    var bases = new long?[] { 215, 503, 1442, 186, 100, 744 };
+    var live70 = bases.Select(b => (b, (uint)TeleportFee.Charge(b, 1, 70), 1)).Append(((long?)558, (uint)TeleportFee.Charge(558, 2, 70), 2)).ToList();
+    var fits70 = TeleportFee.FittingMultipliers(live70);
+    var picks = (
+        Status: TeleportFee.PickMultiplier(fits70, fitsAgree: false, statusMultiplier: 70),
+        StatusWrong: TeleportFee.PickMultiplier(new List<int> { 100 }, fitsAgree: true, statusMultiplier: 70),
+        NoStatus: TeleportFee.PickMultiplier(new List<int> { 60 }, fitsAgree: true, statusMultiplier: null),
+        Ambiguous: TeleportFee.PickMultiplier(new List<int> { 100, 101 }, fitsAgree: false, statusMultiplier: null),
+        Nothing: TeleportFee.PickMultiplier(new List<int>(), fitsAgree: false, statusMultiplier: 100));
+    if (!fits70.Contains(70) || fits70.Contains(100) || picks != (70, 100, 60, null, null))
+        Fail($"PickMultiplier: fits [{string.Join(',', fits70)}] picks {picks}");
+    else
+        Ok("Live prices at Reduced Rates II fit 70%; the status percentage is used when it fits, the live fit wins when it doesn't, nothing when ambiguous");
+}
+
+// ---- Return, then teleport on: the second leg is priced from the home point's zone -----------
+// Same sheet rows as the forum check. Standing in Kugane (628) with home in Limsa Lower Decks (129):
+// Gridania (132) direct from Kugane vs Return + Limsa -> Gridania.
+{
+    var pts = new Dictionary<uint, TelepoPoint>
+    {
+        [129] = new(9924, 8856, 200, 0), [132] = new(12212, 7646, 200, 0), [628] = new(17734, 7326, 400, 0),
+        [137] = new(10392, 8516, 200, 0), [819] = new(1411, 783, 500, 1), [156] = new(11376, 8388, 200, 0),
+    };
+    var rel = new Dictionary<byte, TelepoRelayRow>
+    {
+        [0] = new() { Wrap = 9250, Hops = new TelepoHop[] { new(0, 0, 0), new(156, 819, 100) } },
+        [1] = new() { Wrap = 100000, Hops = new TelepoHop[] { new(819, 156, 100), new(0, 0, 0) } },
+    };
+    long? B(uint a, uint b) => TeleportFee.Base(a, b, t => pts.TryGetValue(t, out var p) ? p : null, r => rel.GetValueOrDefault(r));
+
+    var direct = B(628, 132);
+    var fromHome = B(129, 132);
+    var costa = B(137, 628);
+    var crystarium = B(129, 819);
+    // Limsa -> Crystarium goes through the relay: leg to Limsa's gateway (156), the hop's 100, leg from 819.
+    var relayRoute = TeleportFee.Leg(pts[129], pts[156], 9250) + 100 + TeleportFee.Leg(pts[819], pts[819], 100000);
+    if (direct is not { } d || fromHome is not { } h || costa != 1442 || h >= d || B(132, 129) != h || crystarium != relayRoute || B(137, 819) != 498)
+        Fail($"Return leg: Kugane->Gridania {direct}, Limsa->Gridania {fromHome}, Costa->Kugane {costa}, Limsa->Crystarium {crystarium}");
+    else
+        Ok($"Return leg priced from home: Kugane->Gridania {d:N0} direct vs Limsa->Gridania {h:N0} after a free Return (symmetric, relay legs too: Limsa->Crystarium {crystarium:N0})");
+}
+
+// ---- Route table sort: stable, keyless rows last both ways ------------------------------
+{
+    TravelOption R(TravelMode m, uint gil, double? yalms) => new() { Mode = m, GilCost = gil, CastSeconds = 5, WalkYalms = yalms };
+    var a = R(TravelMode.Direct, 500, 0);
+    var b = R(TravelMode.WalkIn, 300, 600);
+    var c = R(TravelMode.EstateTeleport, 300, null);
+    var d = R(TravelMode.Ticket, 0, 0);
+    var plan = new List<TravelOption> { a, b, c, d };
+
+    var gilUp = SlotLogic.SortBy(plan, o => o.GilCost, true);
+    var gilDown = SlotLogic.SortBy(plan, o => o.GilCost, false);
+    var timeUp = SlotLogic.SortBy(plan, o => o.Seconds, true);
+    var timeDown = SlotLogic.SortBy(plan, o => o.Seconds, false);
+    bool Is(List<TravelOption> got, params TravelOption[] want) => got.SequenceEqual(want);
+    if (!Is(gilUp, d, b, c, a) || !Is(gilDown, a, b, c, d) || !Is(timeUp, a, d, b, c) || !Is(timeDown, b, a, d, c) || plan[0] != a)
+        Fail("SortBy order wrong");
+    else
+        Ok("SortBy: gil up/down keeps ties in planner order; an untimed route sorts last both ways; the plan itself is untouched");
+}
+
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
 return failures == 0 ? 0 : 1;

@@ -129,11 +129,19 @@ public sealed class ConfigWindow : Window, IDisposable
                 config.MaxRoutesShown = max;
                 config.Save();
             }
+
+            ImGuiHelpers.ScaledDummy(4f);
+            ImGui.TextColored(Muted, "Route table: drag a column edge to resize it, drag a header to move it, click Gil, Time or Saves to sort (a third click goes back to Aetherpath's order), right-click a header to hide or show columns.");
+            if (ImGui.Button("Reset route table columns##ap_cols"))
+            {
+                config.RouteTableLayout++;
+                config.Save();
+            }
         }
 
         ImGuiHelpers.ScaledDummy(6f);
         ImGui.Separator();
-        ImGui.TextWrapped("Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you, your gil and tickets, and your map flag.");
+        ImGui.TextWrapped("Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you, your gil and tickets, your map flag and the teleport discounts on your status effects (Reduced Rates).");
         ImGui.TextWrapped($"Config v{config.Version} · live teleport entries: {this.plugin.CostModel.Entries.Count}");
     }
 

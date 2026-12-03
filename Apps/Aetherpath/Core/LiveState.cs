@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using Dalamud.Game.Inventory;
 
@@ -97,6 +98,38 @@ public static class LiveState
         catch (Exception ex)
         {
             Plugin.Log.Debug(ex, "[Aetherpath] could not read the map flag.");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Your status effects that discount teleport fees (Status sheet ParamEffect 15: the FC's Reduced Rates, Priority
+    /// Aetheryte Pass). Empty when there are none; null when no character is loaded. Read-only.
+    /// </summary>
+    public static List<FeeDiscount>? FeeDiscounts()
+    {
+        try
+        {
+            if (Plugin.ObjectTable.LocalPlayer is not { } me)
+                return null;
+
+            var found = new List<FeeDiscount>();
+            foreach (var status in me.StatusList)
+            {
+                if (status == null || status.StatusId == 0)
+                    continue;
+                if (status.GameData.ValueNullable is not { } row || row.ParamEffect != TeleportFee.DiscountParamEffect)
+                    continue;
+
+                // The client reads Param as a signed 16-bit number.
+                found.Add(new FeeDiscount(status.StatusId, row.Name.ToString(), (short)status.Param, row.IsFcBuff, status.RemainingTime));
+            }
+
+            return found;
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log.Debug(ex, "[Aetherpath] could not read teleport discounts from status effects.");
             return null;
         }
     }
