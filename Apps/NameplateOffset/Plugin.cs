@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Numerics;
+using System.Globalization;
 
 using Dalamud.Bindings.ImGui;
 using Dalamud.Configuration;
@@ -18,9 +18,9 @@ using FFXIVClientStructs.FFXIV.Client.Game.Object;
 namespace KosHome.Apps.NameplateOffset;
 
 /// <summary>
-///     Raises the in-world nameplate of a game object by adding Offset / Scale to
+///     Raises or lowers the in-world nameplate of a game object by adding Offset / Scale to
 ///     GameObject.NameplateOffsetScaleMultiplier, the plate-height term the client never interpolates.
-///     The plate is anchored at its bottom-centre, so a positive Y raises the whole plate.
+///     The plate is anchored at its bottom-centre, so a positive offset raises the whole plate, a negative one lowers it.
 /// </summary>
 public sealed unsafe class Plugin : IKosApp
 {
@@ -31,12 +31,16 @@ public sealed unsafe class Plugin : IKosApp
     private readonly IFramework framework;
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly ICommandManager commandManager;
+    private readonly IChatGui chatGui;
 
-    /// <summary>Per-object baseline (the value the game itself wanted) plus what we last wrote.</summary>
+    /// <summary>
+    ///     Per-object baseline (the value the game itself wanted) plus what we last wrote, keyed by address; each entry
+    ///     also carries the GameObjectId it was made for, so a reused address is not mistaken for the old object.
+    /// </summary>
     private readonly Dictionary<nint, OffsetRules.PlateState> tracked = [];
 
-    /// <summary>Addresses the object table listed this frame; reused to avoid a per-frame allocation.</summary>
-    private readonly HashSet<nint> live = [];
+    /// <summary>Address -> GameObjectId of what the object table listed; reused to avoid a per-frame allocation.</summary>
+    private readonly Dictionary<nint, ulong> live = [];
 
     private Configuration config;
     private readonly ActionWindow window;
@@ -46,13 +50,15 @@ public sealed unsafe class Plugin : IKosApp
         IPluginLog log,
         IObjectTable objectTable,
         IFramework framework,
-        ICommandManager commandManager)
+        ICommandManager commandManager,
+        IChatGui chatGui)
     {
         this.pluginInterface = pluginInterface;
         this.log = log;
         this.objectTable = objectTable;
         this.framework = framework;
         this.commandManager = commandManager;
+        this.chatGui = chatGui;
 
         this.config = AppConfig.Load<Configuration>(pluginInterface, "NameplateOffset");
 
@@ -99,12 +105,20 @@ public sealed unsafe class Plugin : IKosApp
         if (!OffsetRules.TryParse(trimmed, out var value))
         {
             this.log.Warning("Could not parse '{0}' as a number of yalms.", trimmed);
+            this.chatGui.Print($"Could not read '{trimmed}' as a height in yalms. Example: /npoffset 0.35 (or 0,35); /npoffset 0 resets.", "Nameplate Offset");
             return;
         }
 
         this.config.Offset = value;
         AppConfig.Save(this.pluginInterface, "NameplateOffset", this.config);
         this.RestoreAll();
+
+        // Local echo only (IChatGui.Print never leaves the client). The value shown is after clamping.
+        this.chatGui.Print(
+            value == 0f
+                ? "Nameplate height reset (0 yalms)."
+                : $"Nameplate height set to {value.ToString("+0.00;-0.00", CultureInfo.InvariantCulture)} yalms.",
+            "Nameplate Offset");
     }
 
     private void OnFrameworkUpdate(IFramework framework)
@@ -123,67 +137,84 @@ public sealed unsafe class Plugin : IKosApp
     {
         var delta = this.config.Offset;
 
-        // Every config change runs RestoreAll, so nothing is tracked while the offset is zero.
-        if (delta == 0f)
+        // A saved config change runs RestoreAll, so nothing is tracked at zero except mid-drag of the Height slider,
+        // where a lift of 0 puts the tracked plates on their baselines until the drag ends.
+        if (delta == 0f && this.tracked.Count == 0)
         {
             return;
         }
 
-        var localAddress = this.objectTable.LocalPlayer?.Address ?? 0;
         this.live.Clear();
 
-        foreach (var obj in this.objectTable)
+        if (!this.config.IncludePlayers && !this.config.IncludeOthers)
         {
-            if (obj is null || obj.Address == 0)
+            // "My character only": the local player is the only object that can apply; skip the table walk.
+            var local = this.objectTable.LocalPlayer;
+            if (this.config.IncludeSelf && local is not null && local.Address != 0)
             {
-                continue;
+                this.live[local.Address] = local.GameObjectId;
+                this.Apply(local.Address, local.GameObjectId, delta);
             }
-
-            this.live.Add(obj.Address);
-
-            if (!this.Applies(obj, obj.Address == localAddress))
+        }
+        else
+        {
+            var localAddress = this.objectTable.LocalPlayer?.Address ?? 0;
+            foreach (var obj in this.objectTable)
             {
-                continue;
+                if (obj is null || obj.Address == 0)
+                {
+                    continue;
+                }
+
+                this.live[obj.Address] = obj.GameObjectId;
+
+                if (this.Applies(obj, obj.Address == localAddress))
+                {
+                    this.Apply(obj.Address, obj.GameObjectId, delta);
+                }
             }
-
-            var address = obj.Address;
-            var native = (GameObject*)address;
-
-            // The lift is divided by Scale below; a zero/garbage scale would turn it into NaN or a launch.
-            if (!(native->Scale > 0.01f) || !float.IsFinite(native->Scale))
-            {
-                continue;
-            }
-
-            if (!this.tracked.TryGetValue(address, out var entry))
-            {
-                entry = new OffsetRules.PlateState();
-                this.tracked[address] = entry;
-            }
-
-            // Plate Y = Position.Y + NameplateOffset.Y + NameplateOffsetScaleMultiplier * Scale
-            // (GetNamePlateWorldPosition). The client re-sets NameplateOffset/Target inside its own tick, after
-            // IFramework.Update, so a lift written there loses on those frames (the jitter after stopping a run).
-            // The multiplier is set at model setup (SetupRaw) and never interpolated, so the lift lives there.
-            if (!entry.TryAdopt(native->NameplateOffsetScaleMultiplier))
-            {
-                continue;
-            }
-
-            var target = entry.BaselineY + (delta / native->Scale);
-            native->NameplateOffsetScaleMultiplier = target;
-
-            entry.WrittenY = target;
-            entry.Adopted = true;
         }
 
-        // Drop bookkeeping for objects that left the scene (Remove during enumeration is allowed since .NET Core 3).
+        // Drop bookkeeping for objects that left the scene or no longer apply (Remove during enumeration is allowed
+        // since .NET Core 3). Every Apply-to change runs RestoreAll first, so nothing dropped here still carries our lift
+        // on an object that is still listed.
         foreach (var address in this.tracked.Keys)
         {
-            if (!this.live.Contains(address))
+            if (!this.live.ContainsKey(address))
             {
                 this.tracked.Remove(address);
             }
+        }
+    }
+
+    private void Apply(nint address, ulong objectId, float delta)
+    {
+        var native = (GameObject*)address;
+
+        // The lift is divided by Scale; a zero/garbage scale would turn it into NaN or a launch.
+        if (!OffsetRules.TryLift(delta, native->Scale, out var lift))
+        {
+            return;
+        }
+
+        // A different object at a reused address gets a fresh entry (and adopts its own baseline).
+        var entry = OffsetRules.Track(this.tracked, address, objectId);
+
+        // Plate Y = Position.Y + NameplateOffset.Y + NameplateOffsetScaleMultiplier * Scale
+        // (GetNamePlateWorldPosition). The client re-sets NameplateOffset/Target inside its own tick, after
+        // IFramework.Update, so a lift written there loses on those frames (the jitter after stopping a run).
+        // The multiplier is set at model setup (SetupRaw) and never interpolated, so the lift lives there, and any value
+        // in it other than the one we last wrote is the game's and becomes the new baseline at once (PlateState.TryNext).
+        var current = native->NameplateOffsetScaleMultiplier;
+        if (!entry.TryNext(current, lift, out var target))
+        {
+            return;
+        }
+
+        // Write only when the field does not already hold the target.
+        if (current != target)
+        {
+            native->NameplateOffsetScaleMultiplier = target;
         }
     }
 
@@ -207,21 +238,27 @@ public sealed unsafe class Plugin : IKosApp
         this.live.Clear();
         foreach (var obj in this.objectTable)
         {
-            if (obj is not null)
+            if (obj is not null && obj.Address != 0)
             {
-                this.live.Add(obj.Address);
+                this.live[obj.Address] = obj.GameObjectId;
             }
         }
 
         foreach (var (address, entry) in this.tracked)
         {
-            // An entry that never adopted a baseline (game value was NaN) was never written; leave it alone.
-            if (!entry.Adopted || !this.live.Contains(address))
+            // Only the same object (same GameObjectId), still listed, still holding the value we wrote. A never-adopted
+            // entry was never written; a value the game set since is the game's and stays.
+            var isLive = this.live.TryGetValue(address, out var liveId);
+            if (!isLive)
             {
                 continue;
             }
 
-            ((GameObject*)address)->NameplateOffsetScaleMultiplier = entry.BaselineY;
+            var native = (GameObject*)address;
+            if (OffsetRules.TryRestore(entry, isLive, liveId, native->NameplateOffsetScaleMultiplier, out var baseline))
+            {
+                native->NameplateOffsetScaleMultiplier = baseline;
+            }
         }
 
         this.tracked.Clear();
@@ -229,7 +266,7 @@ public sealed unsafe class Plugin : IKosApp
 
     private void DrawConfigWindow()
     {
-        ImGui.TextWrapped("Raises the plate above your head. 1 yalm = 1 in-game metre.");
+        ImGui.TextWrapped("Raises (positive) or lowers (negative) the nameplate of the characters ticked under Apply to. 1 yalm = 1 in-game metre.");
         ImGui.Spacing();
 
         var changed = false;
@@ -237,8 +274,20 @@ public sealed unsafe class Plugin : IKosApp
         var offset = this.config.Offset;
         if (ImGui.SliderFloat("Height (yalms)", ref offset, OffsetRules.Min, OffsetRules.Max, "%+.2f"))
         {
+            // Live preview while dragging: the next frame writes baseline + the new lift (PlateState.TryNext keeps the
+            // baseline when it reads back its own value), so no save or restore per drag frame.
             this.config.Offset = OffsetRules.Sanitize(offset);
-            changed = true;
+        }
+
+        // Save once, when the drag or typed entry ends. At 0 the plates already sit on their baselines (lift 0), and
+        // RestoreAll then just drops the tracking; any other height carries on from the same baselines.
+        if (ImGui.IsItemDeactivatedAfterEdit())
+        {
+            AppConfig.Save(this.pluginInterface, "NameplateOffset", this.config);
+            if (this.config.Offset == 0f)
+            {
+                this.RestoreAll();
+            }
         }
 
         ImGui.Spacing();
