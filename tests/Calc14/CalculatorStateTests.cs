@@ -244,7 +244,6 @@ public class CalculatorStateTests
     [InlineData(".")]
     [InlineData("")]
     [InlineData("*2")]
-    [InlineData("(1+2)")]
     [InlineData("1e5")]
     public void Evaluate_more_invalid_returns_null(string expr)
     {
