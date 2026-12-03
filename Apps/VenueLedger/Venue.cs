@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace KosHome.Apps.VenueLedger;
@@ -52,6 +53,22 @@ public sealed class Venue
     /// </summary>
     public int Days { get; set; } = Weekdays.All;
 
+    /// <summary>Favourites can raise an "opens soon" alert. Absent in older configs, so false.</summary>
+    public bool Favourite { get; set; }
+
+    /// <summary>Free-form tags as typed, comma separated ("club, café"). A string, not a list, so a saved config
+    /// can never grow duplicates on load (Json.NET appends to an initialised list).</summary>
+    public string Tags { get; set; } = string.Empty;
+
+    /// <summary>What the address points at: a house plot (the default for older configs), an apartment or an FC room.</summary>
+    public PropertyKind Kind { get; set; } = PropertyKind.House;
+
+    /// <summary>Apartment number or FC room number. 0 means unset.</summary>
+    public int Unit { get; set; }
+
+    /// <summary>The apartment building in the ward's subdivision.</summary>
+    public bool Subdivision { get; set; }
+
     public static string NewId() => Guid.NewGuid().ToString("N").Substring(0, 10);
 
     /// <summary>Never blank, so an empty row is still selectable in the list.</summary>
@@ -64,6 +81,176 @@ public sealed class Venue
         copy.Id = NewId();
         copy.Name = DisplayName + " (copy)";
         return copy;
+    }
+}
+
+/// <summary>Saved as a number: values are pinned, append only.</summary>
+public enum PropertyKind
+{
+    House = 0,
+    Apartment = 1,
+    FcRoom = 2,
+}
+
+/// <summary>Free-form venue tags kept as one comma-separated string.</summary>
+public static class TagList
+{
+    private static readonly char[] Separators = { ',', ';' };
+
+    /// <summary>Trimmed, empty pieces dropped, duplicates (any case) dropped; the first spelling wins.</summary>
+    public static IReadOnlyList<string> Parse(string? text)
+    {
+        var tags = new List<string>();
+        if (string.IsNullOrWhiteSpace(text)) return tags;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var piece in text.Split(Separators))
+        {
+            var tag = piece.Trim();
+            if (tag.Length > 0 && seen.Add(tag)) tags.Add(tag);
+        }
+
+        return tags;
+    }
+
+    public static string Join(IEnumerable<string> tags) => string.Join(", ", tags);
+
+    /// <summary>Whole-tag match, any case: "club" does not match "clubhouse".</summary>
+    public static bool Has(string? tags, string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return false;
+        var needle = tag.Trim();
+        foreach (var candidate in Parse(tags))
+        {
+            if (string.Equals(candidate, needle, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
+    }
+}
+
+/// <summary>
+/// The structured address as one line, for display and export: "World Mateus · Mist · Ward 5 · Apartment 12 (subdivision)".
+/// Each part carries its own word, so the line reads back without guessing.
+/// </summary>
+public static class Address
+{
+    /// <summary>Upper bound for an apartment or room number; Lifestream's own address book clamps apartments to 1-9999.</summary>
+    public const int MaxUnit = 9999;
+
+    public const string Separator = " · ";
+
+    public static string Describe(Venue venue)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(venue.World)) parts.Add("World " + venue.World.Trim());
+        if (Districts.Keyword(venue.District) is not null) parts.Add(venue.District);
+        if (venue.Ward is > 0 and <= Districts.MaxWard) parts.Add("Ward " + venue.Ward.ToString(CultureInfo.InvariantCulture));
+        if (venue.Kind != PropertyKind.Apartment && venue.Plot is > 0 and <= Districts.MaxPlot)
+            parts.Add("Plot " + venue.Plot.ToString(CultureInfo.InvariantCulture));
+
+        var unit = venue.Unit is > 0 and <= MaxUnit ? " " + venue.Unit.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        switch (venue.Kind)
+        {
+            case PropertyKind.Apartment:
+                parts.Add("Apartment" + unit + (venue.Subdivision ? " (subdivision)" : string.Empty));
+                break;
+            case PropertyKind.FcRoom:
+                parts.Add("FC room" + unit);
+                break;
+        }
+
+        return string.Join(Separator, parts);
+    }
+
+    /// <summary>Reads a <see cref="Describe"/> line into <paramref name="into"/>. False (and nothing written) on any unknown part.</summary>
+    public static bool TryParse(string? line, Venue into)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return false;
+
+        var world = string.Empty;
+        var district = string.Empty;
+        int ward = 0, plot = 0, unit = 0;
+        var kind = PropertyKind.House;
+        var subdivision = false;
+
+        foreach (var raw in line.Split(Separator.Trim(), StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var part = raw;
+            if (part.StartsWith("World ", StringComparison.OrdinalIgnoreCase))
+            {
+                world = part[6..].Trim();
+                if (world.Length == 0) return false;
+                continue;
+            }
+
+            if (Districts.Match(part) is { } matched)
+            {
+                district = matched;
+                continue;
+            }
+
+            if (TryNumber(part, "Ward", 1, Districts.MaxWard, out var wardNumber))
+            {
+                ward = wardNumber;
+                continue;
+            }
+
+            if (TryNumber(part, "Plot", 1, Districts.MaxPlot, out var plotNumber))
+            {
+                plot = plotNumber;
+                continue;
+            }
+
+            if (part.StartsWith("Apartment", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = PropertyKind.Apartment;
+                part = part[9..].Trim();
+                if (part.EndsWith("(subdivision)", StringComparison.OrdinalIgnoreCase))
+                {
+                    subdivision = true;
+                    part = part[..^13].Trim();
+                }
+
+                if (part.Length > 0 && !TryUnit(part, out unit)) return false;
+                continue;
+            }
+
+            if (part.StartsWith("FC room", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = PropertyKind.FcRoom;
+                part = part[7..].Trim();
+                if (part.Length > 0 && !TryUnit(part, out unit)) return false;
+                continue;
+            }
+
+            return false;
+        }
+
+        into.World = world;
+        into.District = district;
+        into.Ward = ward;
+        into.Plot = plot;
+        into.Kind = kind;
+        into.Unit = unit;
+        into.Subdivision = subdivision;
+        return true;
+    }
+
+    private static bool TryNumber(string part, string word, int min, int max, out int value)
+    {
+        value = 0;
+        if (!part.StartsWith(word + " ", StringComparison.OrdinalIgnoreCase)) return false;
+        var digits = part[(word.Length + 1)..].Trim();
+        return digits.Length is > 0 and <= 4 && digits.All(c => c is >= '0' and <= '9') &&
+               int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
+    }
+
+    private static bool TryUnit(string digits, out int value)
+    {
+        value = 0;
+        return digits.Length is > 0 and <= 4 && digits.All(c => c is >= '0' and <= '9') &&
+               int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value is >= 1 and <= MaxUnit;
     }
 }
 
@@ -197,7 +384,12 @@ public static class Links
 /// <summary>Builds the Lifestream chat command for a venue's address.</summary>
 public static class Travel
 {
+    /// <summary>
+    /// A house plot (or an FC room, which the command takes to its house). Apartments never qualify: Lifestream's README
+    /// and /li help document only &lt;district&gt; &lt;ward&gt; &lt;plot&gt;, so no apartment command is built.
+    /// </summary>
     public static bool HasAddress(Venue venue) =>
+        venue.Kind != PropertyKind.Apartment &&
         venue.Ward is > 0 and <= Districts.MaxWard && venue.Plot is > 0 and <= Districts.MaxPlot &&
         Districts.Keyword(venue.District) is not null;
 
@@ -243,9 +435,11 @@ public static class Travel
         var command = Command(venue);
         if (command is not null) return command;
 
-        if (string.IsNullOrWhiteSpace(venue.Location))
-            return "Add a district, ward and plot (or just a location) to get a travel command.";
+        if (!string.IsNullOrWhiteSpace(venue.Location)) return venue.Location.Trim();
 
-        return venue.Location.Trim();
+        var address = Address.Describe(venue);
+        if (venue.Kind == PropertyKind.Apartment && address.Length > 0) return address;
+
+        return "Add a district, ward and plot (or just a location) to get a travel command.";
     }
 }

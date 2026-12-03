@@ -17,6 +17,11 @@
     <Compile Include="../../../Apps/VenueLedger/Configuration.cs" />
     <Compile Include="../../../Apps/VenueLedger/Venue.cs" />
     <Compile Include="../../../Apps/VenueLedger/Schedule.cs" />
+    <Compile Include="FeatureTests.cs" />
+    <Compile Include="../../../Apps/VenueLedger/Alerts.cs" />
+    <Compile Include="../../../Apps/VenueLedger/Worlds.cs" />
+    <Compile Include="../../../Apps/VenueLedger/Import.cs" />
+    <Compile Include="../../../Apps/VenueLedger/LedgerTools.cs" />
   </ItemGroup>
 
 </Project>
