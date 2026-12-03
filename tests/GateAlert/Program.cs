@@ -118,9 +118,112 @@ internal static class Program
 
         RealYellTests();
         LifecycleTests();
+        DirectorTests();
+        MapLinkTests();
 
         Console.WriteLine($"\n{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
+    }
+
+    // ---- game state: FFXIVClientStructs GoldSaucerManager.CurrentGFateDirector (GateType, GatePositionType, Flags) ----
+    // Enum values from FFXIVClientStructs GFateDirector.cs; the same values in Saucy (Module.GateType/GatePositionType)
+    // and Project GagSpeak (AchievementHelpers.GateType); IsJoined/IsFinished read the same way by Saucy and Umbra.
+    private static GateDirectorSnapshot Director(byte type, byte position, uint flags = 0, uint level = 0) =>
+        new(true, type, position, flags, 0, level);
+
+    private static void DirectorTests()
+    {
+        Check("type 1 = Cliffhanger", GateDirectorReading.GateName(1) == "Cliffhanger");
+        Check("type 5 = Any Way the Wind Blows", GateDirectorReading.GateName(5) == "Any Way the Wind Blows");
+        Check("type 6 = Leap of Faith", GateDirectorReading.GateName(6) == "Leap of Faith");
+        Check("type 7 = Air Force One", GateDirectorReading.GateName(7) == "Air Force One");
+        Check("type 8 = The Slice Is Right", GateDirectorReading.GateName(8) == "The Slice Is Right");
+        Check("every alerting type is a known GATE name",
+            Enumerable.Range(0, 256).Select(t => GateDirectorReading.GateName((byte)t)).Where(n => n is not null).All(n => GateCatalog.KnownGates.Contains(n!)));
+        Check("all five known GATEs have a type",
+            GateCatalog.KnownGates.All(g => Enumerable.Range(0, 256).Any(t => GateDirectorReading.GateName((byte)t) == g)));
+        Check("type 0 and the retired types 2-4 never alert", new byte[] { 0, 2, 3, 4, 9, 255 }.All(t => GateDirectorReading.GateName(t) is null));
+        Check("retired type 3 still has a probe label", GateDirectorReading.TypeLabel(3).Contains("Skinchange"));
+        Check("unknown type 42 has a probe label", GateDirectorReading.TypeLabel(42) == "unknown (42)");
+
+        Check("position 1 = Wonder Square East", GateDirectorReading.Location(1) == "Wonder Square East");
+        Check("position 2 = Event Square", GateDirectorReading.Location(2) == "Event Square");
+        Check("position 3 = Round Square", GateDirectorReading.Location(3) == "Round Square");
+        Check("position 4 = the Cactpot Board", GateDirectorReading.Location(4) == "the Cactpot Board");
+        Check("position 0 / 5 = no place", GateDirectorReading.Location(0) is null && GateDirectorReading.Location(5) is null);
+        Check("director places read like the attendant's places",
+            new byte[] { 1, 2, 3, 4 }.All(p => GateAnnouncementParser.TryParse(Attendant,
+                $"The limited-time event \u201cCliffhanger\u201d is now underway {(p == 4 ? "at" : "in")} {GateDirectorReading.Location(p)}. All guests are encouraged to participate!",
+                out var a) && a.Location == GateDirectorReading.Location(p)));
+
+        Check("no director is not open", !GateDirectorReading.IsOpen(default));
+        Check("a running GATE nobody joined is open", GateDirectorReading.IsOpen(Director(7, 2)));
+        Check("joined is not open", !GateDirectorReading.IsOpen(Director(7, 2, GateDirectorReading.FlagJoined)));
+        Check("finished is not open", !GateDirectorReading.IsOpen(Director(7, 2, GateDirectorReading.FlagFinished)));
+        Check("other flag bits do not close it", GateDirectorReading.IsOpen(Director(7, 2, 0b111100)));
+        Check("type 0 is not open", !GateDirectorReading.IsOpen(Director(0, 2)));
+        Check("a retired type is not open", !GateDirectorReading.IsOpen(Director(2, 1)));
+
+        var a7 = GateDirectorReading.ToAnnouncement(Director(7, 4));
+        Check("announcement: Air Force One @ the Cactpot Board, named", a7 is { GateName: "Air Force One", Location: "the Cactpot Board", IsGeneric: false });
+        Check("unknown position gives an empty place (reads as the Gold Saucer)", GateDirectorReading.ToAnnouncement(Director(1, 9)) is { Location: "", DisplayLocation: "the Gold Saucer" });
+        Check("no announcement for a closed director", GateDirectorReading.ToAnnouncement(Director(7, 4, GateDirectorReading.FlagJoined)) is null);
+
+        var watch = new GateDirectorWatch();
+        Check("nothing there: no change", watch.Observe(default, out _) == GateDirectorChange.None);
+        Check("GATE appears: opened", watch.Observe(Director(6, 3), out var op) == GateDirectorChange.Opened && op is { GateName: "Leap of Faith", Location: "Round Square" });
+        Check("same GATE next second: no second open", watch.Observe(Director(6, 3), out var again) == GateDirectorChange.None && again is null);
+        Check("player joins: closed once", watch.Observe(Director(6, 3, GateDirectorReading.FlagJoined), out _) == GateDirectorChange.Closed);
+        Check("still joined: no change", watch.Observe(Director(6, 3, GateDirectorReading.FlagJoined), out _) == GateDirectorChange.None);
+        Check("joined flag clears in the same GATE: no re-open", watch.Observe(Director(6, 3), out _) == GateDirectorChange.None);
+        Check("director gone: no change", watch.Observe(default, out _) == GateDirectorChange.None);
+        Check("the next GATE opens again", watch.Observe(Director(6, 3), out _) == GateDirectorChange.Opened);
+        Check("a different GATE without a gap opens", watch.Observe(Director(1, 1), out var op2) == GateDirectorChange.Opened && op2?.GateName == "Cliffhanger");
+
+        watch = new GateDirectorWatch();
+        Check("first seen already joined: no alert", watch.Observe(Director(5, 2, GateDirectorReading.FlagJoined), out _) == GateDirectorChange.None);
+        Check("... and no later close for it", watch.Observe(Director(5, 2, GateDirectorReading.FlagFinished), out _) == GateDirectorChange.None);
+        watch = new GateDirectorWatch();
+        Check("first seen finished: no alert", watch.Observe(Director(5, 2, GateDirectorReading.FlagFinished), out _) == GateDirectorChange.None);
+        Check("a retired type never opens", new GateDirectorWatch().Observe(Director(3, 1), out _) == GateDirectorChange.None);
+
+        // One alert per slot whichever source speaks first.
+        var tracker = new GateAlertTracker();
+        var fromChat = new GateAnnouncement("Air Force One", "the Cactpot Board", Attendant, Row2450);
+        Check("chat first, then the director in the same slot: one alert",
+            a7 is not null && (tracker.TryStart(fromChat, At0000, 3, 45) & !tracker.TryStart(a7, At0000.AddSeconds(2), 3, 45)));
+        tracker = new GateAlertTracker();
+        Check("director first, then chat in the same slot: one alert",
+            a7 is not null && (tracker.TryStart(a7, At0000, 3, 45) & !tracker.TryStart(fromChat, At0000.AddSeconds(2), 3, 45)));
+        tracker = new GateAlertTracker();
+        var genericLine = GateAnnouncement.Generic(GateSchedule.CandidatesAt(At0000), Attendant, Row2485);
+        Check("generic chat line, then the director names it: the named alert still fires",
+            a7 is not null && (tracker.TryStart(genericLine, At0000, 3, 45) & tracker.TryStart(a7, At0000.AddSeconds(2), 3, 45)));
+
+        var lines = GateDirectorReading.Describe(new GateDirectorSnapshot(true, 7, 2, GateDirectorReading.FlagJoined, 1_000_090, 123), 1_000_000);
+        Check("probe names the type, place, flags, time left and level",
+            lines.Any(l => l.Contains("7") && l.Contains("Air Force One"))
+            && lines.Any(l => l.Contains("Event Square"))
+            && lines.Any(l => l.Contains("joined: yes") && l.Contains("finished: no"))
+            && lines.Any(l => l.Contains("01:30"))
+            && lines.Any(l => l.Contains("123")));
+        Check("probe with no director says so", GateDirectorReading.Describe(default, 0).Any(l => l.Contains("no GATE director")));
+        Check("probe with a past end time does not go negative", GateDirectorReading.Describe(Director(1, 1), 5_000).All(l => !l.Contains("-")));
+    }
+
+    // ---- map flag: Level row of the director's map marker -> raw map link (world x/z * 1000, Dalamud MapLinkPayload) ----
+    private static void MapLinkTests()
+    {
+        var gs = GateCatalog.GoldSaucerTerritoryId;
+        Check("a Gold Saucer level builds a link", GateMapLink.TryBuild(gs, 196, 12.345f, -67.891f, out var p)
+            && p == new GateMapPoint(gs, 196, 12345, -67891));
+        Check("rounding, not truncation", GateMapLink.TryBuild(gs, 196, 0.0006f, -0.0006f, out var r) && r.RawX == 1 && r.RawY == -1);
+        Check("a level outside the Gold Saucer is refused", !GateMapLink.TryBuild(132, 196, 1, 1, out _));
+        Check("map 0 is refused", !GateMapLink.TryBuild(gs, 0, 1, 1, out _));
+        Check("NaN is refused", !GateMapLink.TryBuild(gs, 196, float.NaN, 1, out _));
+        Check("infinity is refused", !GateMapLink.TryBuild(gs, 196, 1, float.PositiveInfinity, out _));
+        Check("a coordinate past the map edge is refused", !GateMapLink.TryBuild(gs, 196, 5000f, 1, out _) && !GateMapLink.TryBuild(gs, 196, 1, -5000f, out _));
+        Check("refused gives no point", !GateMapLink.TryBuild(132, 196, 1, 1, out var none) && none == default);
     }
 
     // ---- the attendant's real lines (NpcYell sheet), verbatim from the installed client (Lumina) and xivapi v2 ----

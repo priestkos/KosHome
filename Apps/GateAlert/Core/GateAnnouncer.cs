@@ -38,7 +38,8 @@ public sealed class GateAnnouncer(IChatGui chatGui, IToastGui toastGui, IPluginL
     }
 
     /// <summary>Loud gold chat line, with the game's own gold star icon in front of it.</summary>
-    public void Announce(GateAnnouncement announcement, Configuration configuration, int? reminderIndex = null, int? reminderTotal = null)
+    /// <param name="mapLink">Optional map link (the GATE's map marker), appended after the body.</param>
+    public void Announce(GateAnnouncement announcement, Configuration configuration, int? reminderIndex = null, int? reminderTotal = null, SeString? mapLink = null)
     {
         try
         {
@@ -53,6 +54,12 @@ public sealed class GateAnnouncer(IChatGui chatGui, IToastGui toastGui, IPluginL
             builder.AddText(headline);
             builder.AddUiForegroundOff();
             builder.AddText($" {announcement.ChatBody}");
+
+            if (mapLink is not null)
+            {
+                builder.AddText("  ");
+                builder.Append(mapLink);
+            }
 
             if (configuration.PlayfulFlavor)
                 builder.AddItalics($"  ({Flavors[random.Next(Flavors.Length)]})");

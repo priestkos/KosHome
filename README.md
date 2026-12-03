@@ -40,7 +40,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Calc14 | A fast, pretty calculator. |
 | Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
-| Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. |
+| Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. Optional, off by default: also alert from the game's own GATE state (any client language), and a map link in the alert that flags the GATE; both untested in a live client. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |
@@ -103,7 +103,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/csync` | Character Sync settings |
 | `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) prints `expression = result` (or why it could not be evaluated) in your own chat log, never to a channel, and adds it to its history |
 | `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
-| `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
+| `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]`, `probe` (print the game's GATE state, local only) |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
 | `/keylock` | KeyLock: swap movement to the arrow keys and clear Space from Jump, or restore when swapped; `on`, `off`/`restore`, `status` |
 | `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat |

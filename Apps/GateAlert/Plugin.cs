@@ -32,6 +32,7 @@ public sealed class GateAlertPlugin : IKosApp
         IFramework framework,
         IToastGui toastGui,
         IDataManager dataManager,
+        IGameGui gameGui,
         IPluginLog log)
     {
         this.pluginInterface = pluginInterface;
@@ -42,14 +43,14 @@ public sealed class GateAlertPlugin : IKosApp
         this.configuration.Sanitize();
         this.announcer = new GateAnnouncer(chatGui, toastGui, log);
         var lexicon = GateLexiconLoader.Load(dataManager, log);
-        this.watcher = new GateWatcher(chatGui, clientState, framework, log, this.configuration, this.announcer, lexicon);
+        this.watcher = new GateWatcher(chatGui, clientState, framework, dataManager, gameGui, log, this.configuration, this.announcer, lexicon);
         this.configWindow = new ConfigWindow(this.configuration, this.watcher, this.SaveConfiguration);
 
         this.windowSystem.AddWindow(this.configWindow);
 
         this.commandManager.AddHandler(CommandName, new CommandInfo(this.OnCommand)
         {
-            HelpMessage = "Open the GATE alert window. Subcommands: on | off | test [GATE name]",
+            HelpMessage = "Open the GATE alert window. Subcommands: on | off | test [GATE name] | probe (print the game's GATE state, local only)",
         });
 
         this.commandManager.AddHandler(TestCommandName, new CommandInfo(this.OnTestCommand)
@@ -86,6 +87,12 @@ public sealed class GateAlertPlugin : IKosApp
         {
             var name = parts.Length > 1 ? string.Join(' ', parts.Skip(1)) : string.Empty;
             this.watcher.FireTest(name, "the Event Square");
+            return;
+        }
+
+        if (string.Equals(verb, "probe", StringComparison.OrdinalIgnoreCase))
+        {
+            this.watcher.Probe();
             return;
         }
 

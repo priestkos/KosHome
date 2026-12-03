@@ -17,6 +17,7 @@
     <Compile Include="../../Apps/GateAlert/Core/GateSchedule.cs" Link="Core/GateSchedule.cs" />
     <Compile Include="../../Apps/GateAlert/Core/GateAlertTracker.cs" Link="Core/GateAlertTracker.cs" />
     <Compile Include="../../Apps/GateAlert/Core/EditCommit.cs" Link="Core/EditCommit.cs" />
+    <Compile Include="../../Apps/GateAlert/Core/GateDirector.cs" Link="Core/GateDirector.cs" />
   </ItemGroup>
 
 </Project>
