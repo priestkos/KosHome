@@ -170,7 +170,16 @@ powershell -File tests/run-all.ps1    # 12 test projects
   Switched on mid-game, it waits for the next game start, because the logged-in character's files are already loaded.
   Its backups (one per game start) go to `pluginConfigs/KosHome/Dalamud.CharacterSync/backups`; the standalone
   plugin's backups stay where they were. Its file hook is not tested in game yet.
-- The no-network test scans KosHome.dll only, not the bundled Penumbra and Glamourer API libraries.
+- The no-network test scans KosHome.dll only, not the bundled Penumbra API library.
+
+## Not planned for now
+
+Considered on 2026-12-03 and left out on purpose; each would widen what KosHome does in the game:
+
+- **Quill14: more channels.** Sending to `/em`, `/fc`, linkshells or cross-world linkshells. Quill14 sends to Say,
+  Party, Tell and Reply only.
+- **GateAlert: a sound.** Playing a game sound effect means calling a game function; the alert stays text and toast.
+- **Calc14: a market-tax helper.** The tax rates could not be confirmed from a reliable source.
 
 ## Layout
 
