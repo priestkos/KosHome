@@ -146,6 +146,61 @@ public static class ZoneResolver
     public static DateTimeOffset NowInZone(TimeZoneInfo zone) => TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
 }
 
+/// <summary>How a short date with no year (07/10, 07-10) is read. Auto is 0, so a config saved before this setting
+/// existed (or one holding an unknown number) reads as Auto.</summary>
+public enum DateOrder
+{
+    /// <summary>Follow the short date pattern of the culture the game process runs under.</summary>
+    Auto = 0,
+
+    /// <summary>07/10 is 7 October.</summary>
+    DayMonth = 1,
+
+    /// <summary>07/10 is 10 July.</summary>
+    MonthDay = 2,
+}
+
+public static class DateOrders
+{
+    /// <summary>A number this build does not know (hand-edited file, newer build) reads as Auto.</summary>
+    public static DateOrder Normalize(DateOrder order) =>
+        order is DateOrder.DayMonth or DateOrder.MonthDay ? order : DateOrder.Auto;
+
+    /// <summary>Day/Month or Month/Day. Auto takes whichever of day and month comes first in the culture's short date
+    /// pattern (en-IN dd/MM/yyyy: day first; en-US M/d/yyyy and ja-JP yyyy/MM/dd: month first).</summary>
+    public static DateOrder Resolve(DateOrder order, CultureInfo culture)
+    {
+        order = Normalize(order);
+        if (order != DateOrder.Auto) return order;
+
+        var pattern = culture.DateTimeFormat.ShortDatePattern;
+        var day = pattern.IndexOf('d');
+        var month = pattern.IndexOf('M');
+        return day >= 0 && month >= 0 && day < month ? DateOrder.DayMonth : DateOrder.MonthDay;
+    }
+
+    public static string Name(DateOrder order) => Normalize(order) switch
+    {
+        DateOrder.DayMonth => "Day/Month",
+        DateOrder.MonthDay => "Month/Day",
+        _ => "Auto",
+    };
+
+    /// <summary>What 07/10 means under this setting, for the settings window and /tz help.</summary>
+    public static string Describe(DateOrder order, CultureInfo culture)
+    {
+        var resolved = Resolve(order, culture);
+        var text = resolved == DateOrder.DayMonth
+            ? "07/10 is read as 7 Oct (day/month)"
+            : "07/10 is read as 10 Jul (month/day)";
+        return Normalize(order) == DateOrder.Auto
+            ? text + " - from your system date format " + culture.DateTimeFormat.ShortDatePattern
+            : text;
+    }
+
+    internal static string Words(DateOrder resolved) => resolved == DateOrder.DayMonth ? "day/month" : "month/day";
+}
+
 /// <summary>A time the user typed: a naive wall-clock date+time, to be read as being in the base zone.</summary>
 public sealed class ParsedTime
 {
@@ -157,7 +212,7 @@ public sealed class ParsedTime
 
 /// <summary>
 /// Lenient "what you'd type in chat" parser: 20:00, 8pm, 8:30pm, 2000, 20, Wed 21:00, tomorrow 20:00,
-/// 2026-10-07 20:00, 10-07 20:00, 2026-10-07T20:00.
+/// 2026-10-07 20:00, 07/10 20:00 (read in the chosen <see cref="DateOrder"/>), 2026-10-07T20:00.
 /// </summary>
 public static class TimeInput
 {
@@ -179,8 +234,9 @@ public static class TimeInput
         ["sat"] = DayOfWeek.Saturday, ["saturday"] = DayOfWeek.Saturday,
     };
 
-    /// <summary><paramref name="today"/> must be the current date *in the base zone*, so relative words land right.</summary>
-    public static bool TryParse(string? raw, DateTime today, out ParsedTime parsed, out string error)
+    /// <summary><paramref name="today"/> must be the current date *in the base zone*, so relative words land right.
+    /// <paramref name="order"/> decides how a short date (07/10) is read; Auto follows CultureInfo.CurrentCulture.</summary>
+    public static bool TryParse(string? raw, DateTime today, DateOrder order, out ParsedTime parsed, out string error)
     {
         parsed = new ParsedTime { WallClock = today.Date };
         error = string.Empty;
@@ -195,6 +251,7 @@ public static class TimeInput
         var work = Regex.Replace(raw.Trim(), @"(?<=\d)[Tt](?=\d)", " ").Replace('/', '-');
         var tokens = MergeMeridiem(work.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
 
+        var dateOrder = DateOrders.Resolve(order, CultureInfo.CurrentCulture);
         DateTime? date = null;
         TimeSpan? time = null;
         var hadDate = false;
@@ -224,14 +281,29 @@ public static class TimeInput
                 continue;
             }
 
-            if (date is null && TryDate(token, today, out var calendarDate))
+            if (date is null && !nextWeek && TryDate(token, today, dateOrder, out var calendarDate))
             {
                 date = calendarDate;
                 hadDate = true;
                 continue;
             }
 
-            error = $"I don't understand \"{rawToken}\".";
+            if (nextWeek)
+            {
+                error = NextNeedsWeekday;
+                return false;
+            }
+
+            error = RxShortDate.IsMatch(token)
+                ? $"\"{rawToken}\" isn't a date read as {DateOrders.Words(dateOrder)} - the order can be changed in /tzconfig."
+                : $"I don't understand \"{rawToken}\".";
+            return false;
+        }
+
+        // "next 8pm" used to drop the "next" silently and give today's 20:00.
+        if (nextWeek)
+        {
+            error = NextNeedsWeekday;
             return false;
         }
 
@@ -338,7 +410,9 @@ public static class TimeInput
         return true;
     }
 
-    private static bool TryDate(string token, DateTime today, out DateTime date)
+    private const string NextNeedsWeekday = "\"next\" needs a weekday after it - e.g. next Wed 21:00.";
+
+    private static bool TryDate(string token, DateTime today, DateOrder order, out DateTime date)
     {
         date = default;
 
@@ -370,8 +444,9 @@ public static class TimeInput
         m = RxShortDate.Match(token);
         if (m.Success)
         {
-            var month = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            var day = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            var first = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            var second = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            var (day, month) = order == DateOrder.DayMonth ? (first, second) : (second, first);
             if (month is < 1 or > 12 || day is < 1 or > 31) return false;
             try
             {
@@ -382,7 +457,7 @@ public static class TimeInput
                 return false;
             }
 
-            // Bare month-day with no year: if that date already passed this year, take next year.
+            // Bare day and month with no year: if that date already passed this year, take next year.
             if (date < today.Date)
             {
                 try
@@ -512,6 +587,41 @@ public static class Converter
         }
     }
 
+    /// <summary>
+    /// For a wall clock the fall-back hour repeats: which reading <see cref="TryResolveInstant"/> used (TimeZoneInfo takes
+    /// standard time) and what the other one would have been, both in UTC. Empty when the time is not ambiguous.
+    /// </summary>
+    public static string AmbiguityWarning(DateTime wallClock, TimeZoneInfo zone, string zoneName)
+    {
+        var naive = DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified);
+        if (!zone.IsAmbiguousTime(naive)) return string.Empty;
+
+        var usedUtc = TimeZoneInfo.ConvertTimeToUtc(naive, zone);
+        var usedOffset = naive - usedUtc;
+        var otherOffset = usedOffset;
+        foreach (var offset in zone.GetAmbiguousTimeOffsets(naive))
+        {
+            if (offset != usedOffset) otherOffset = offset;
+        }
+
+        var otherUtc = naive - otherOffset;
+        var usedIsDaylight = zone.IsDaylightSavingTime(new DateTimeOffset(usedUtc, TimeSpan.Zero));
+        var used = usedIsDaylight ? "daylight time" : "standard time";
+        var other = usedIsDaylight ? "standard time" : "daylight time";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{naive:HH:mm} on {naive:dd MMM} happens twice in {zoneName}: used {used} (UTC{ZoneResolver.FormatOffset((int)usedOffset.TotalMinutes)}, {usedUtc:HH:mm} UTC); " +
+            $"{other} (UTC{ZoneResolver.FormatOffset((int)otherOffset.TotalMinutes)}) would be {otherUtc:HH:mm} UTC.");
+    }
+
+    /// <summary>The same, naming the base entry by its label and the zone it resolved to, e.g. "ET (America/New_York)".</summary>
+    public static string AmbiguityWarning(DateTime wallClock, TimeZoneEntry baseEntry)
+    {
+        var zone = ZoneResolver.ResolveBaseOrLocal(baseEntry);
+        var label = baseEntry.DisplayLabel;
+        var name = string.Equals(label, zone.Id, StringComparison.OrdinalIgnoreCase) ? label : $"{label} ({zone.Id})";
+        return AmbiguityWarning(wallClock, zone, name);
+    }
+
     /// <summary>Renders one instant across the enabled zones. Zones are taken in the user's order.</summary>
     public static List<ConversionRow> Convert(DateTimeOffset instant, TimeZoneInfo baseZone, IEnumerable<TimeZoneEntry> zones)
     {
@@ -549,7 +659,7 @@ public static class Converter
 
     /// <summary>Builds the rows for the given time text, or returns the parse error.</summary>
     public static bool TryBuildRows(string input, DateTimeOffset now, TimeZoneEntry baseEntry, IEnumerable<TimeZoneEntry> zones,
-        out List<ConversionRow> rows, out ParsedTime parsed, out bool ambiguous, out string error)
+        DateOrder order, out List<ConversionRow> rows, out ParsedTime parsed, out bool ambiguous, out string error)
     {
         rows = new List<ConversionRow>();
         parsed = new ParsedTime();
@@ -557,7 +667,7 @@ public static class Converter
         var baseZone = ZoneResolver.ResolveBaseOrLocal(baseEntry);
         var today = TimeZoneInfo.ConvertTime(now, baseZone).Date;
 
-        if (!TimeInput.TryParse(input, today, out parsed, out error)) return false;
+        if (!TimeInput.TryParse(input, today, order, out parsed, out error)) return false;
         if (!TryResolveInstant(parsed.WallClock, baseZone, out var instant, out ambiguous, out error)) return false;
 
         rows = Convert(instant, baseZone, zones);

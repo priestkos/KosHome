@@ -109,7 +109,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |
-| `/tz [time]` | WorldClock14; a time is converted and copied; `now`, `config`, `help` |
+| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `now`, `config`, `help` |
 | `/tzconfig` | WorldClock14 settings |
 
 The cog in `/xlplugins` opens KosHome Settings.

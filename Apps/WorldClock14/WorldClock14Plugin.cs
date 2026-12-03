@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
@@ -15,6 +16,7 @@ public sealed class Plugin : IKosApp, IKosWidget
     [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
     [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+    [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
 
     private const string CommandName = "/tz";
     private const string ConfigCommandName = "/tzconfig";
@@ -115,7 +117,8 @@ public sealed class Plugin : IKosApp, IKosWidget
 
         if (lowered is "help" or "?" or "-h" or "--help")
         {
-            Log.Info("[WorldClock14] /tz opens the window. /tz <time> converts and copies it. /tz now converts this instant. /tzconfig opens settings. Times: 20:00, 8pm, 8:30pm, 2000, 20, Wed 21:00, tomorrow 20:00, 2026-10-07 20:00.");
+            foreach (var line in CommandText.Help(DateOrders.Resolve(configuration.DateOrder, CultureInfo.CurrentCulture)))
+                Echo(line);
             return;
         }
 
@@ -129,17 +132,23 @@ public sealed class Plugin : IKosApp, IKosWidget
             return;
         }
 
-        if (!Converter.TryBuildRows(args, now, configuration.BaseZone, configuration.Zones,
+        if (!Converter.TryBuildRows(args, now, configuration.BaseZone, configuration.Zones, configuration.DateOrder,
                 out var parsedRows, out var parsed, out var ambiguous, out var error))
         {
             Log.Warning("[WorldClock14] " + error + " (input: \"" + args + "\")");
+            EchoError(CommandText.ParseError(args, error));
             mainWindow.ShowError(error, args);
             return;
         }
 
         if (ambiguous)
-            Log.Warning("[WorldClock14] Careful: the clocks change around that time in the base zone (input: \"" + args + "\").");
+        {
+            var warning = Converter.AmbiguityWarning(parsed.WallClock, configuration.BaseZone);
+            Log.Warning("[WorldClock14] " + warning + " (input: \"" + args + "\")");
+            Echo(warning);
+        }
 
+        // Always the full date, so a misread short date (07/10) shows where it was typed.
         Deliver(parsedRows, TimeFmt.Echo(parsed.WallClock, configuration.Format.Use24Hour));
     }
 
@@ -148,13 +157,20 @@ public sealed class Plugin : IKosApp, IKosWidget
         var text = ChatFormatter.Build(rows, configuration.Format);
         if (text.Length == 0)
         {
-            Log.Warning("[WorldClock14] nothing to convert - every zone is disabled or has an unknown id.");
+            Log.Warning("[WorldClock14] " + CommandText.NothingToConvert);
+            EchoError(CommandText.NothingToConvert);
             return;
         }
 
         if (configuration.CopyFromCommand) QueueCopy(text);
         if (configuration.LogFromCommand) Log.Info("[WorldClock14] " + description + " -> " + text);
+        Echo(CommandText.Result(description, configuration.BaseZone.DisplayLabel, text, configuration.CopyFromCommand));
     }
+
+    /// <summary>Local chat log only (IChatGui.Print queues a message for this client's log; nothing is sent).</summary>
+    private static void Echo(string message) => ChatGui.Print(message, "WorldClock14");
+
+    private static void EchoError(string message) => ChatGui.PrintError(message, "WorldClock14");
 
     private void QueueCopy(string text) => pendingCopy = text;
 

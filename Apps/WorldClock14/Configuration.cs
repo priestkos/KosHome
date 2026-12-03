@@ -24,6 +24,9 @@ public sealed class Configuration : IPluginConfiguration
 
     public FormatOptions Format { get; set; } = new();
 
+    /// <summary>How a typed short date (07/10) is read. A settings file saved before this existed loads as Auto.</summary>
+    public DateOrder DateOrder { get; set; } = DateOrder.Auto;
+
     /// <summary>Put the converted line on the clipboard when /tz is given a time as well as the window button.</summary>
     public bool CopyFromCommand { get; set; } = true;
 
@@ -64,6 +67,8 @@ public sealed class Configuration : IPluginConfiguration
         BaseZone ??= TimeZoneEntry.Local("Local");
         BaseZone.Label ??= string.Empty;
         BaseZone.Id ??= string.Empty;
+        // The old picker saved a system-local list entry as a base with no id (shown as "Label  ()").
+        BaseChoice.Repair(BaseZone);
         if (BaseZone.IsFixed)
             BaseZone.FixedOffsetMinutes = ZoneResolver.ClampFixedOffset(BaseZone.FixedOffsetMinutes);
 
@@ -71,5 +76,6 @@ public sealed class Configuration : IPluginConfiguration
         Format.Separator ??= " | ";
         Format.Prefix ??= string.Empty;
         Format.Suffix ??= string.Empty;
+        DateOrder = DateOrders.Normalize(DateOrder);
     }
 }
