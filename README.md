@@ -149,9 +149,9 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 ## Tests
 
 A host xUnit suite (71 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan) and eleven app suites from the standalone plugins: xUnit for Calc14 (53) and Quill14 (70);
-console checks for Character Sync (72), FrontlineAdvisor (185), GateAlert (52), KeyLock (65), Nameplate Offset (25),
-VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All twelve run in CI before the build.
+defaults, version label, no-network scan) and eleven app suites from the standalone plugins: xUnit for Calc14 (80) and Quill14 (96);
+console checks for Character Sync (72), FrontlineAdvisor (185), GateAlert (130), KeyLock (65), Nameplate Offset (43),
+VenueLedger (344), WorldClock14 (550,927) and Aetherpath (logic and maths). All twelve run in CI before the build.
 
 ```
 powershell -File tests/run-all.ps1    # 12 test projects
