@@ -97,6 +97,15 @@ public sealed class ConfigWindow : Window
         ImGui.SameLine();
         ImGui.TextColored(here ? GoldDim : Muted, here ? "you are in the saucer" : "not in the saucer");
 
+        if (this.watcher.MapPoint is not null)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("show on map"))
+                this.watcher.OpenMap();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Open the map with a flag on the running GATE.");
+        }
+
         ImGui.TextColored(Muted, this.configuration.Enabled
             ? "Watching the Gold Saucer Attendant for your GATE."
             : "Paused \u2014 announcements are ignored until you arm it again.");
@@ -188,6 +197,26 @@ public sealed class ConfigWindow : Window
             this.configuration.OnlyInGoldSaucer = onlySaucer;
             this.save();
         }
+
+        var gameState = this.configuration.UseGameState;
+        if (ImGui.Checkbox("Also read the game's GATE state", ref gameState))
+        {
+            this.configuration.UseGameState = gameState;
+            this.save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Alert from the game's own GATE data too, in any client language (read-only, inside the Gold Saucer).");
+
+        var mapLink = this.configuration.ShowMapLink;
+        if (ImGui.Checkbox("Map link in the alert", ref mapLink))
+        {
+            this.configuration.ShowMapLink = mapLink;
+            this.save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Add a link to the alert line; click it to put a map flag on the GATE.");
 
         ImGui.TextColored(Muted, "Accent (chat colour palette key)");
         foreach (var (label, key) in AccentPresets)

@@ -44,6 +44,15 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>UIColor palette key for the alert accent (60 = the yellow Dalamud's own sample uses).</summary>
     public ushort AccentColorKey { get; set; } = 60;
 
+    /// <summary>
+    /// Also alert from the game's own GATE state (the Gold Saucer's GATE director), not only the attendant's chat line.
+    /// Off by default; works in any client language. Read-only, inside the Gold Saucer only.
+    /// </summary>
+    public bool UseGameState { get; set; }
+
+    /// <summary>Add a clickable map link to the alert line that puts a flag on the GATE (off by default).</summary>
+    public bool ShowMapLink { get; set; }
+
     /// <summary>Clamp and sanitize values after load or before save.</summary>
     public void Sanitize()
     {
