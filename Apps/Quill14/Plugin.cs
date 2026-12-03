@@ -110,9 +110,10 @@ public sealed class Plugin : IKosApp
 
     public void Dispose()
     {
+        framework.Update -= OnUpdate; // first: no further chunk can go out
+        Stop(); // a post cut off here goes to History with what was actually sent; nothing more is sent
         if (autosave.Pending) SaveConfig(); // an edit made in the last 2 s
         commandManager.RemoveHandler(CommandName);
-        framework.Update -= OnUpdate;
         clientState.Logout -= OnLogout;
         chatGui.ChatMessage -= OnChatMessage;
         windowSystem.RemoveAllWindows();
