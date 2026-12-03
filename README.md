@@ -107,7 +107,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
 | `/keylock` | KeyLock: swap movement to the arrow keys and clear Space from Jump, or restore when swapped; `on`, `off`/`restore`, `status` |
-| `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets) |
+| `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |
 | `/pmm` | Wardrobe14; `probe`, `redraw` |
