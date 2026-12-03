@@ -22,7 +22,7 @@ public sealed class CharacterSyncPlugin : IKosApp
 {
     /// <summary>The old plugin's InternalName: config file name and the "old plugin still loaded" check.</summary>
     internal const string AppId = "Dalamud.CharacterSync";
-    private const string CommandName = "/pcharsync";
+    private const string CommandName = "/csync";
 
     // Once per game start: the app may be switched off and on, and each start at the title screen would copy again.
     private static bool backedUpThisSession;

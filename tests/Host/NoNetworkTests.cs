@@ -15,7 +15,7 @@ public class NoNetworkTests
 
     private static (List<string> Types, List<string> Strings) Read()
     {
-        // shortcut: scans KosHome.dll only, not the bundled Penumbra/Glamourer/Luna DLLs; extend if a new dependency ships.
+        // shortcut: scans KosHome.dll only, not the bundled Penumbra/Luna DLLs; extend if a new dependency ships.
         using var pe = new PEReader(File.OpenRead(typeof(AppCatalog).Assembly.Location));
         var md = pe.GetMetadataReader();
         var types = md.TypeReferences.Select(h => md.GetTypeReference(h))

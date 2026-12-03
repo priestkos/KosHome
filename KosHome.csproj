@@ -1,7 +1,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <Version>1.0.0</Version>
-    <Description>One home for the PriestKos plugin tools: Aetherpath, Calc14, Character Sync, FrontlineAdvisor, GateAlert, KeyLock, NameplateOffset, Quill14, VenueLedger, Wardrobe14 and WorldClock14 as apps you switch on and off from one window.</Description>
+    <Description>One home for the PriestKos plugin tools: Aetherpath, Calc14, Character Sync, FrontlineAdvisor, GateAlert, KeyLock, NameplateOffset, Quill14, VenueLedger and WorldClock14 as apps you switch on and off from one window.</Description>
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <LangVersion>latest</LangVersion>
@@ -28,6 +28,7 @@
     <Compile Include="KosLib/src/**/*.cs" />
     <!-- App tiles: each original plugin's icon, 128 px -->
     <EmbeddedResource Include="Assets\Apps\*.png" LogicalName="apps.%(Filename).png" />
+    <EmbeddedResource Remove="Assets\Apps\Wardrobe14.png" />  <!-- app removed 2026-12-03; tile kept in the repo -->
     <!-- Dalamud shows a dev plugin's icon from images/icon.png beside the DLL -->
     <Content Include="images\icon.png" Link="images\icon.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -40,6 +41,5 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Penumbra.Api" Version="5.19.2" />
-    <PackageReference Include="Glamourer.Api" Version="2.8.2" />
   </ItemGroup>
 </Project>

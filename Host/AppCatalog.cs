@@ -8,7 +8,7 @@ internal static class AppCatalog
             pi => pi.Create<Apps.Aetherpath.Plugin>()),
         new("Calc14", "Calc14", "A fast, pretty calculator.", "/calc", false,
             pi => pi.Create<Apps.Calc14.Calc14Plugin>()),
-        new(Apps.CharacterSync.CharacterSyncPlugin.AppId, "Character Sync", "Every character uses your main character's hotbars, macros, keybinds and settings.", "/pcharsync", true,
+        new(Apps.CharacterSync.CharacterSyncPlugin.AppId, "Character Sync", "Every character uses your main character's hotbars, macros, keybinds and settings.", "/csync", true,
             pi => pi.Create<Apps.CharacterSync.CharacterSyncPlugin>()),
         new("FrontlineAdvisor", "FrontlineAdvisor", "Who is winning, who to hit, who is about to matter.", "/fla", true,
             pi => pi.Create<Apps.FrontlineAdvisor.Plugin>()),
@@ -22,8 +22,6 @@ internal static class AppCatalog
             pi => pi.Create<Apps.Quill14.Plugin>()),
         new("VenueLedger", "VenueLedger", "Every venue you know, on one clock.", "/venue", false,
             pi => pi.Create<Apps.VenueLedger.Plugin>()),
-        new("Wardrobe14", "Wardrobe14", "A cross-collection view of your Penumbra mods; bulk toggles and Glamourer looks to follow.", "/pmm", false,
-            pi => pi.Create<Apps.Wardrobe14.Plugin>()),
         new("WorldClock14", "WorldClock14", "A home-screen widget: your timezones live, click one to copy it for chat. /tz converts any time.", "/tz, /tzconfig", true,
             pi => pi.Create<Apps.WorldClock14.Plugin>(), Widget: true),
     ];
