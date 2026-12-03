@@ -22,7 +22,9 @@ public sealed class MainWindow : Window, IDisposable
     private const int NameMax = 64;
     private const int UrlMax = 256;
     private const int NoteMax = 1024;
-    private const int TimeMax = 8;
+    // The binding reserves maxLength + 1 bytes (Dalamud.Bindings.ImGui InputTextWithHint), so 8 already fit
+    // "12:30 am"; 16 leaves room for "12:30 a.m." and "midnight".
+    private const int TimeMax = 16;
 
     private readonly Configuration config;
     private readonly Action save;
@@ -39,6 +41,14 @@ public sealed class MainWindow : Window, IDisposable
     private string flash = string.Empty;
     private DateTime flashUntil;
     private string lastExportPath = string.Empty;
+
+    /// <summary>The board, its sort and its export text, rebuilt once a second or on an edit - not every frame.</summary>
+    private readonly BoardCache boardCache = new();
+
+    /// <summary>Bumped on every edit, so the cache rebuilds in the same frame the ledger changes.</summary>
+    private int editVersion;
+
+    private bool selectSettings;
 
     public MainWindow(Configuration config, Action save, Action<string> copy, Func<string, string?> export)
         : base("Venue Ledger" + WindowId)
@@ -64,6 +74,13 @@ public sealed class MainWindow : Window, IDisposable
 
     public override void OnClose() => Save();
 
+    /// <summary>Opens the window on its Settings tab; never closes it.</summary>
+    public void OpenSettings()
+    {
+        IsOpen = true;
+        selectSettings = true;
+    }
+
     public override void Draw()
     {
         var now = DateTimeOffset.UtcNow;
@@ -75,7 +92,7 @@ public sealed class MainWindow : Window, IDisposable
             Save();
         }
 
-        var board = Board.Build(config.Venues, config.BoardZone, now, config.Use24Hour);
+        var board = boardCache.Get(config.Venues, config.BoardZone, now, config.Use24Hour, editVersion);
 
         DrawHeader(now, board);
 
@@ -99,7 +116,15 @@ public sealed class MainWindow : Window, IDisposable
 
             if (ImGui.BeginTabItem("Export"))
             {
-                DrawExport(board);
+                DrawExport();
+                ImGui.EndTabItem();
+            }
+
+            var settingsOpen = ImGui.BeginTabItem("Settings", selectSettings ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None);
+            selectSettings = false;
+            if (settingsOpen)
+            {
+                DrawSettings(board);
                 ImGui.EndTabItem();
             }
 
@@ -196,6 +221,7 @@ public sealed class MainWindow : Window, IDisposable
                 : status.Error;
 
             var detail = row.Known ? row.BoardOpenText + "-" + row.BoardCloseText + " your time" : string.Empty;
+            if (detail.Length > 0 && (venue.Days & Weekdays.All) != Weekdays.All) detail += " | " + row.DaysText;
 
             ImGui.Indent(10f * ImGuiHelpers.GlobalScale);
             ImGui.TextDisabled(line);
@@ -305,7 +331,7 @@ public sealed class MainWindow : Window, IDisposable
             var ward = venue.Ward;
             if (ImGui.InputInt("##ward", ref ward, 1, 5))
             {
-                venue.Ward = Math.Clamp(ward, 0, 30);
+                venue.Ward = Math.Clamp(ward, 0, Districts.MaxWard);
                 MarkDirty();
             }
 
@@ -317,7 +343,7 @@ public sealed class MainWindow : Window, IDisposable
             var plot = venue.Plot;
             if (ImGui.InputInt("##plot", ref plot, 1, 5))
             {
-                venue.Plot = Math.Clamp(plot, 0, 60);
+                venue.Plot = Math.Clamp(plot, 0, Districts.MaxPlot);
                 MarkDirty();
             }
 
@@ -369,6 +395,8 @@ public sealed class MainWindow : Window, IDisposable
         FieldRow("Opens", () => DrawHourRow(venue, true, row));
 
         FieldRow("Closes", () => DrawHourRow(venue, false, row));
+
+        FieldRow("Days", () => DrawDays(venue));
 
         FieldRow("Schedule", () =>
         {
@@ -427,7 +455,11 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.SameLine();
-        DrawZoneCombo(open ? "##openzone" : "##closezone", venue, open);
+        DrawZoneCombo(open ? "##openzone" : "##closezone", open ? venue.OpenZone : venue.CloseZone, id =>
+        {
+            if (open) venue.OpenZone = id;
+            else venue.CloseZone = id;
+        });
 
         if (open && row is { Known: true })
         {
@@ -436,9 +468,33 @@ public sealed class MainWindow : Window, IDisposable
         }
     }
 
-    private void DrawZoneCombo(string id, Venue venue, bool open)
+    /// <summary>Seven toggles, Monday first. The days are the opening zone's: Friday 22:00 ET is Friday's session.</summary>
+    private void DrawDays(Venue venue)
     {
-        var currentId = open ? venue.OpenZone : venue.CloseZone;
+        foreach (var day in Weekdays.Order)
+        {
+            var on = Weekdays.Includes(venue.Days, day);
+            if (ImGui.Checkbox(Weekdays.Short(day) + "##day" + (int)day, ref on))
+            {
+                venue.Days = Weekdays.Set(venue.Days, day, on);
+                Save();
+            }
+
+            ImGui.SameLine();
+        }
+
+        var zone = ZoneBook.Resolve(venue.OpenZone);
+        ImGui.TextDisabled("(" + ZoneBook.Label(zone) + " days)");
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip("Days are read in the opening time's zone: a Friday 22:00-02:00 session is Friday's,\n" +
+                             "even where it is already Saturday on your clock.");
+        }
+    }
+
+    /// <summary>Zone picker: empty id means the system zone. <paramref name="set"/> receives the chosen id; Save follows.</summary>
+    private void DrawZoneCombo(string id, string currentId, Action<string> set)
+    {
         var zone = ZoneBook.Resolve(currentId);
         var at = DateTimeOffset.UtcNow;
         var preview = (string.IsNullOrWhiteSpace(currentId) ? "System - " : string.Empty) + ZoneBook.Describe(zone, at);
@@ -453,9 +509,7 @@ public sealed class MainWindow : Window, IDisposable
 
             if (ImGui.Selectable("System - " + ZoneBook.SystemDescription(at) + "##system", string.IsNullOrWhiteSpace(currentId)))
             {
-                if (open) venue.OpenZone = string.Empty;
-                else venue.CloseZone = string.Empty;
-                Save();
+                SetZone(set, string.Empty);
             }
 
             foreach (var common in ZoneBook.Common)
@@ -467,7 +521,7 @@ public sealed class MainWindow : Window, IDisposable
                 if (ImGui.Selectable(ZoneBook.Describe(candidate, at) + "##c_" + common,
                         string.Equals(ZoneBook.IanaId(zone), common, StringComparison.OrdinalIgnoreCase)))
                 {
-                    SetZone(venue, open, ZoneBook.IanaId(candidate));
+                    SetZone(set, ZoneBook.IanaId(candidate));
                 }
             }
 
@@ -481,7 +535,7 @@ public sealed class MainWindow : Window, IDisposable
                 if (ImGui.Selectable(ZoneBook.Describe(candidate, at) + "##z_" + iana,
                         string.Equals(ZoneBook.IanaId(zone), iana, StringComparison.OrdinalIgnoreCase)))
                 {
-                    SetZone(venue, open, iana);
+                    SetZone(set, iana);
                 }
             }
 
@@ -518,11 +572,9 @@ public sealed class MainWindow : Window, IDisposable
         return allZones;
     }
 
-    private void SetZone(Venue venue, bool open, string id)
+    private void SetZone(Action<string> set, string id)
     {
-        if (open) venue.OpenZone = id;
-        else venue.CloseZone = id;
-
+        set(id);
         zoneFilter = string.Empty;
         Save();
     }
@@ -612,13 +664,14 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.TableSetupColumn("Today", ImGuiTableColumnFlags.WidthFixed, 170f * scale);
         ImGui.TableHeadersRow();
 
-        foreach (var row in board.Rows.OrderByDescending(r => r.IsOpen).ThenBy(r => r.Status.Session?.Opens ?? DateTimeOffset.MaxValue))
+        foreach (var row in boardCache.Sorted())
         {
             ImGui.TableNextRow();
             ImGui.PushID(row.Venue.Id);
 
             ImGui.TableSetColumnIndex(0);
             ImGui.TextUnformatted(row.Venue.DisplayName);
+            if ((row.Venue.Days & Weekdays.All) != Weekdays.All) ImGui.TextDisabled(row.DaysText);
 
             ImGui.TableSetColumnIndex(1);
             if (row.Known)
@@ -689,8 +742,8 @@ public sealed class MainWindow : Window, IDisposable
             var to = new Vector2(topLeft.X + Math.Clamp(x1, 1f, width), bottomRight.Y - 2f);
             if (to.X <= from.X) continue;
 
-            // Open sessions take the accent, closed ones stay grey - the palette that used to say this is gone.
-            draw.AddRectFilled(from, to, ImGui.GetColorU32(row.IsOpen ? ImGuiCol.ButtonActive : ImGuiCol.ButtonHovered));
+            // Only the piece holding now takes the accent; last night's tail and tonight's later session stay grey.
+            draw.AddRectFilled(from, to, ImGui.GetColorU32(Board.SegmentLive((start, end), board.Now) ? ImGuiCol.ButtonActive : ImGuiCol.ButtonHovered));
         }
 
         var nowX = (float)((board.Now - board.DayStart).TotalSeconds / span) * width;
@@ -703,7 +756,7 @@ public sealed class MainWindow : Window, IDisposable
 
     // ------------------------------------------------------------------ export
 
-    private void DrawExport(BoardView board)
+    private void DrawExport()
     {
         var options = new ExportOptions
         {
@@ -711,7 +764,7 @@ public sealed class MainWindow : Window, IDisposable
             IncludeNotes = config.IncludeNotesInExport,
         };
 
-        var text = Exporter.Build(board, options);
+        var text = boardCache.Export(options);
 
         Section("Export");
 
@@ -775,6 +828,35 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.SameLine();
             ImGui.TextDisabled(lastExportPath);
         }
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    private void DrawSettings(BoardView board)
+    {
+        Section("Settings");
+
+        ImGui.TextUnformatted("Compare in");
+        ImGui.SameLine(150f * ImGuiHelpers.GlobalScale);
+        DrawZoneCombo("##boardzone", config.BoardZone, id => config.BoardZone = id);
+        ImGui.TextDisabled("The clock the Board, the \"your time\" column, the export and /venue list convert into.");
+
+        ImGui.Spacing();
+        ImGui.TextUnformatted("New venues start in");
+        ImGui.SameLine(150f * ImGuiHelpers.GlobalScale);
+        DrawZoneCombo("##newvenuezone", config.NewVenueZone, id => config.NewVenueZone = id);
+        ImGui.TextDisabled("The opening and closing zone a venue made with New venue begins with. Existing venues keep theirs.");
+
+        ImGui.Spacing();
+        var use24 = config.Use24Hour;
+        if (ImGui.Checkbox("24-hour clock", ref use24))
+        {
+            config.Use24Hour = use24;
+            Save();
+        }
+
+        ImGui.Spacing();
+        ImGui.TextDisabled("Board clock now: " + board.BoardZoneText);
     }
 
     // ------------------------------------------------------------------ footer
@@ -859,6 +941,7 @@ public sealed class MainWindow : Window, IDisposable
 
     private void MarkDirty()
     {
+        editVersion++;
         dirty = true;
         dirtySince = DateTime.UtcNow;
     }
@@ -914,6 +997,7 @@ public sealed class MainWindow : Window, IDisposable
 
     private void Save()
     {
+        editVersion++;
         dirty = false;
         save();
     }

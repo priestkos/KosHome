@@ -139,13 +139,7 @@ public sealed class Plugin : IKosApp
                 }
 
                 foreach (var row in board.Rows)
-                {
-                    var hours = row.Known
-                        ? row.BoardOpenText + "-" + row.BoardCloseText + " " + row.BoardLabel + " (" + row.StatusText + ")"
-                        : row.Error;
-
-                    ChatGui.Print(row.Venue.DisplayName + " - " + hours, "VenueLedger");
-                }
+                    ChatGui.Print(Board.ListLine(row), "VenueLedger");
 
                 return;
             }
@@ -221,5 +215,6 @@ public sealed class Plugin : IKosApp
     /// <summary>Drawn inside KosHome's window, not by this app's WindowSystem.</summary>
     public IReadOnlyList<IWindow> Windows => windowSystem.Windows;
 
-    public void OpenSettings() => ToggleMain();
+    /// <summary>Settings opens the window on its Settings tab; it never closes an open window (ToggleMain did).</summary>
+    public void OpenSettings() => mainWindow.OpenSettings();
 }

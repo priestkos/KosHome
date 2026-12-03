@@ -246,7 +246,11 @@ public static class ClockText
 
     public const string Hint = "20:00, 8pm, 8:30pm or 2000";
 
-    public static bool TryParse(string? text, out int minutes, out string error)
+    /// <summary>"24:00": the end of the day, accepted only as a closing time.</summary>
+    public const int EndOfDay = 1440;
+
+    /// <summary><paramref name="allowEndOfDay"/>: "24:00" is accepted (as 1440) - only a closing time may say it.</summary>
+    public static bool TryParse(string? text, out int minutes, out string error, bool allowEndOfDay = false)
     {
         minutes = 0;
         error = string.Empty;
@@ -257,7 +261,24 @@ public static class ClockText
             return false;
         }
 
-        var token = text.Trim().ToLowerInvariant().Replace('.', ':');
+        // "8 p.m." / "7.05 a.m.": fold the dotted meridiem before dots become colons.
+        var token = text.Trim().ToLowerInvariant()
+            .Replace("a.m.", "am", StringComparison.Ordinal).Replace("p.m.", "pm", StringComparison.Ordinal)
+            .Replace("a.m", "am", StringComparison.Ordinal).Replace("p.m", "pm", StringComparison.Ordinal);
+
+        if (token == "noon")
+        {
+            minutes = 720;
+            return true;
+        }
+
+        if (token == "midnight")
+        {
+            minutes = 0;
+            return true;
+        }
+
+        token = token.Replace('.', ':');
         if (token.EndsWith(" am", StringComparison.Ordinal) || token.EndsWith(" pm", StringComparison.Ordinal))
             token = token[..^3] + token[^2..];
 
@@ -266,6 +287,12 @@ public static class ClockText
         {
             var hour = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             var minute = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            if (allowEndOfDay && hour == 24 && minute == 0 && m.Groups[3].Value.Length == 0)
+            {
+                minutes = EndOfDay;
+                return true;
+            }
+
             if (!ApplyMeridiem(ref hour, m.Groups[3].Value) || hour > 23 || minute > 59)
             {
                 error = Bad(text);
@@ -312,6 +339,12 @@ public static class ClockText
         var packed = int.Parse(token, CultureInfo.InvariantCulture);
         var packedHour = packed / 100;
         var packedMinute = packed % 100;
+        if (allowEndOfDay && packedHour == 24 && packedMinute == 0)
+        {
+            minutes = EndOfDay;
+            return true;
+        }
+
         if (packedHour > 23 || packedMinute > 59)
         {
             error = Bad(text);
@@ -427,7 +460,7 @@ public static class Scheduler
             return false;
         }
 
-        if (!ClockText.TryParse(venue.CloseTime, out closeMinutes, out var closeError))
+        if (!ClockText.TryParse(venue.CloseTime, out closeMinutes, out var closeError, allowEndOfDay: true))
         {
             error = "Closing time: " + closeError;
             return false;
@@ -459,6 +492,8 @@ public static class Scheduler
     /// <summary>
     /// Every session within the window, one per opening day. A closing wall clock that resolves to
     /// before the opening instant is read as the next day - that is how "20:00 - 02:00" works.
+    /// Opening days are dates in the opening zone, so a Fri 22:00-02:00 ET session is Friday's even
+    /// where it is already Saturday.
     /// </summary>
     public static List<Session> Sessions(Venue venue, DateTimeOffset now, int daysBack = 1, int daysForward = 7)
     {
@@ -471,6 +506,7 @@ public static class Scheduler
         for (var i = 0; i <= daysBack + daysForward; i++)
         {
             var date = anchor.AddDays(i);
+            if (!Weekdays.Includes(venue.Days, date.DayOfWeek)) continue;
 
             var open = ToInstant(date.AddMinutes(openMinutes), openZone, out var openShifted);
             var closeDate = TimeZoneInfo.ConvertTime(open, closeZone).Date;
@@ -507,7 +543,16 @@ public static class Scheduler
         if (!TryReadHours(venue, out _, out _, out _, out _, out var hoursError))
             return new VenueStatus { Error = hoursError };
 
-        var sessions = Sessions(venue, now);
+        return StatusFrom(venue, Sessions(venue, now), now);
+    }
+
+    public const string NoDaysError = "no opening days are ticked";
+
+    /// <summary>Status from sessions already worked out, so the board reads each venue's hours once.</summary>
+    internal static VenueStatus StatusFrom(Venue venue, List<Session> sessions, DateTimeOffset now)
+    {
+        if ((venue.Days & Weekdays.All) == 0)
+            return new VenueStatus { Error = NoDaysError };
 
         foreach (var session in sessions)
         {
@@ -536,7 +581,8 @@ public static class Scheduler
 
     /// <summary>
     /// A wall clock read as being in <paramref name="zone"/>. A time that does not exist there
-    /// (the hour DST skips) moves forward instead of throwing.
+    /// (the hour DST skips) moves forward instead of throwing; a time that happens twice (the hour
+    /// DST repeats) is its first occurrence, the same reading <see cref="ZoneBook.AtLocal"/> gives the board.
     /// </summary>
     public static DateTimeOffset ToInstant(DateTime wallClock, TimeZoneInfo zone, out bool shifted)
     {
@@ -549,12 +595,9 @@ public static class Scheduler
             shifted = true;
         }
 
-        var offset = zone.GetUtcOffset(naive);
-        var instant = new DateTimeOffset(naive, offset);
-
-        // GetUtcOffset is already unambiguous, but converting back proves it - a host with a broken
-        // tz database must not silently produce a wrong instant.
-        return TimeZoneInfo.ConvertTime(instant, TimeZoneInfo.Utc).ToOffset(offset);
+        // GetUtcOffset alone picks the standard (second) occurrence of a repeated time, which made a
+        // 20:00-01:30 ET session an hour longer on the fall-back night than the board's own day maths.
+        return ZoneBook.AtLocal(naive, zone);
     }
 }
 
@@ -586,6 +629,9 @@ public sealed class VenueRow
     public string LengthText { get; init; } = string.Empty;
     public string StatusText { get; init; } = string.Empty;
     public string Travel { get; init; } = string.Empty;
+
+    /// <summary>The venue's opening days in its own zone: "every day", "Fri", "Mon-Fri".</summary>
+    public string DaysText { get; init; } = string.Empty;
 
     /// <summary>Session pieces clipped to the board day, for the day strip.</summary>
     public IReadOnlyList<(DateTimeOffset Start, DateTimeOffset End)> Segments { get; init; } =
@@ -640,7 +686,10 @@ public static class Board
     private static VenueRow BuildRow(Venue venue, TimeZoneInfo boardZone, DateTimeOffset now,
         DateTimeOffset dayStart, DateTimeOffset dayEnd, bool use24Hour)
     {
-        var status = Scheduler.Status(venue, now);
+        // Hours are read once here and the sessions worked out once; Status/Sessions used to re-read them five times a row.
+        var readable = Scheduler.TryReadHours(venue, out var openMinutes, out var closeMinutes, out var openZone, out var closeZone, out var hoursError);
+        var sessions = readable ? Scheduler.Sessions(venue, now) : new List<Session>();
+        var status = readable ? Scheduler.StatusFrom(venue, sessions, now) : new VenueStatus { Error = hoursError };
 
         if (!status.Known)
         {
@@ -648,12 +697,12 @@ public static class Board
             {
                 Venue = venue,
                 Status = status,
-                StatusText = "hours unknown",
+                StatusText = status.Error == Scheduler.NoDaysError ? Scheduler.NoDaysError : "hours unknown",
                 Travel = Travel.Command(venue) ?? string.Empty,
+                DaysText = Weekdays.Describe(venue.Days),
             };
         }
 
-        Scheduler.TryReadHours(venue, out var openMinutes, out var closeMinutes, out var openZone, out var closeZone, out _);
         var session = status.Session!;
 
         var boardOpen = TimeZoneInfo.ConvertTime(session.Opens, boardZone);
@@ -665,7 +714,7 @@ public static class Board
             : "closed - opens " + WhenText(session.Opens, boardZone, now, use24Hour, status.Remaining);
 
         var segments = new List<(DateTimeOffset, DateTimeOffset)>();
-        foreach (var candidate in Scheduler.Sessions(venue, now))
+        foreach (var candidate in sessions)
         {
             if (candidate.Closes <= dayStart) continue;
             if (candidate.Opens >= dayEnd) break;
@@ -693,9 +742,32 @@ public static class Board
             LengthText = ClockText.Length(session.Length),
             StatusText = statusText,
             Travel = Travel.Command(venue) ?? string.Empty,
+            DaysText = DaysText(venue.Days, openZone, session.Opens),
             Segments = segments,
         };
     }
+
+    /// <summary>"every day", or "Fri (ET)": the days are the opening zone's, so its label goes with them.</summary>
+    public static string DaysText(int days, TimeZoneInfo openZone, DateTimeOffset at) =>
+        (days & Weekdays.All) == Weekdays.All
+            ? Weekdays.Describe(days)
+            : Weekdays.Describe(days) + " (" + ZoneBook.Label(openZone, at) + ")";
+
+    /// <summary>One /venue list line: board-clock hours, status and the venue's opening days.</summary>
+    public static string ListLine(VenueRow row)
+    {
+        var hours = row.Known
+            ? row.BoardOpenText + "-" + row.BoardCloseText + " " + row.BoardLabel + " (" + row.StatusText + ")"
+            : row.Error;
+        return row.Venue.DisplayName + " - " + hours + " - " + row.DaysText;
+    }
+
+    /// <summary>
+    /// Whether a Today-bar segment takes the open colour: only the piece that contains now. An open venue's
+    /// other piece (last night's tail, or tonight's session not yet started) stays grey.
+    /// </summary>
+    public static bool SegmentLive((DateTimeOffset Start, DateTimeOffset End) segment, DateTimeOffset now) =>
+        segment.Start <= now && now < segment.End;
 
     /// <summary>"in 3h 12m" today, "Thu 20:00 (in 2d 4h)" when it is a later day.</summary>
     private static string WhenText(DateTimeOffset at, TimeZoneInfo boardZone, DateTimeOffset now, bool use24Hour, TimeSpan until)
@@ -712,6 +784,76 @@ public static class Board
             : local.ToString("ddd dd MMM", CultureInfo.InvariantCulture);
 
         return day + " at " + clock + " (" + human + ")";
+    }
+}
+
+/// <summary>
+/// The board, its display order and its export text, rebuilt only when the second changes or the ledger is edited -
+/// not every frame. The caller bumps <c>version</c> on every edit.
+/// </summary>
+public sealed class BoardCache
+{
+    private BoardView? board;
+    private List<VenueRow>? sorted;
+    private string? export;
+    private (bool Travel, bool Notes) exportKey;
+
+    private IReadOnlyList<Venue>? lastVenues;
+    private int lastCount;
+    private long lastSecond;
+    private int lastVersion;
+    private string lastZone = string.Empty;
+    private bool lastUse24;
+
+    public int Builds { get; private set; }
+
+    public BoardView Get(IReadOnlyList<Venue> venues, string? boardZoneId, DateTimeOffset now, bool use24Hour, int version)
+    {
+        var second = now.ToUnixTimeSeconds();
+        var zone = boardZoneId ?? string.Empty;
+
+        if (board is not null && second == lastSecond && version == lastVersion && use24Hour == lastUse24 &&
+            ReferenceEquals(venues, lastVenues) && venues.Count == lastCount &&
+            string.Equals(zone, lastZone, StringComparison.Ordinal))
+        {
+            return board;
+        }
+
+        board = Board.Build(venues, boardZoneId, now, use24Hour);
+        sorted = null;
+        export = null;
+        Builds++;
+
+        lastVenues = venues;
+        lastCount = venues.Count;
+        lastSecond = second;
+        lastVersion = version;
+        lastZone = zone;
+        lastUse24 = use24Hour;
+        return board;
+    }
+
+    /// <summary>Open venues first, then by next opening.</summary>
+    public IReadOnlyList<VenueRow> Sorted()
+    {
+        sorted ??= board is null
+            ? new List<VenueRow>()
+            : board.Rows.OrderByDescending(r => r.IsOpen).ThenBy(r => r.Status.Session?.Opens ?? DateTimeOffset.MaxValue).ToList();
+        return sorted;
+    }
+
+    public string Export(ExportOptions options)
+    {
+        if (board is null) return string.Empty;
+
+        var key = (options.IncludeTravel, options.IncludeNotes);
+        if (export is null || key != exportKey)
+        {
+            export = Exporter.Build(board, options);
+            exportKey = key;
+        }
+
+        return export;
     }
 }
 
@@ -791,6 +933,9 @@ public static class Exporter
                     .AppendLine();
             }
 
+            if (row.DaysText.Length > 0)
+                sb.Append("   Days      ").AppendLine(row.DaysText);
+
             if (!string.IsNullOrWhiteSpace(venue.Website))
                 sb.Append("   Website   ").AppendLine(venue.Website.Trim());
 
@@ -798,7 +943,7 @@ public static class Exporter
                 sb.Append("   Discord   ").AppendLine(venue.Discord.Trim());
 
             if (options.IncludeNotes && !string.IsNullOrWhiteSpace(venue.Notes))
-                sb.Append("   Notes     ").AppendLine(venue.Notes.Trim().Replace("\r\n", " / ").Replace('\n', ' '));
+                sb.Append("   Notes     ").AppendLine(OneLine(venue.Notes));
 
             sb.AppendLine();
             index++;
@@ -806,6 +951,11 @@ public static class Exporter
 
         return sb.ToString().TrimEnd() + Environment.NewLine;
     }
+
+    /// <summary>A note on one line: every break (CRLF, LF or a lone CR) reads " / ", blank lines dropped.</summary>
+    public static string OneLine(string text) =>
+        string.Join(" / ", text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n')
+            .Select(part => part.Trim()).Where(part => part.Length > 0));
 
     /// <summary>File name for an export: sortable, no spaces, no colon (which Windows rejects).</summary>
     public static string FileName(DateTimeOffset now) =>
