@@ -437,6 +437,8 @@ public class CalculatorFeatureTests
         calc.Equals_();
         Type(calc, "7");
         Assert.Equal("7", calc.Equals_()); // a typed number then = is just that number, as before
+        Assert.Null(calc.DescribeEquals());  // and a second = neither repeats the old "+ 3" nor writes a history line
+        Assert.Equal("7", calc.Equals_());
 
         calc.ClearAll();
         Type(calc, "2");
@@ -453,6 +455,8 @@ public class CalculatorFeatureTests
         calc.Equals_();
         calc.Clear(); // CE
         Assert.Equal("0", calc.Equals_());
+        Assert.Null(calc.DescribeEquals());
+        Assert.Equal("0", calc.Equals_());
 
         calc.ClearAll();
         Type(calc, "2");
@@ -460,6 +464,7 @@ public class CalculatorFeatureTests
         Type(calc, "3");
         calc.Equals_();
         Assert.True(calc.TrySetEntry(40.0)); // a history line loaded
+        Assert.Equal("40", calc.Equals_());
         Assert.Equal("40", calc.Equals_());
     }
 

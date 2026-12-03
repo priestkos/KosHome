@@ -78,8 +78,9 @@ public static class ZoneLabels
     public static IReadOnlyDictionary<string, Meaning[]> Abbreviations => Table;
 
     /// <summary>
-    /// Splits a trailing zone name off <paramref name="input"/>. True with <paramref name="entry"/> null when there is
-    /// none (the whole input is the time); true with an entry (a copy) and the time text in <paramref name="rest"/>; false
+    /// Splits a zone name off <paramref name="input"/>: the last word(s), or the words just before trailing date words
+    /// ("8pm JST tomorrow", "20:00 ET wed"). True with <paramref name="entry"/> null when there is none (the whole input
+    /// is the time); true with an entry (a copy) and the input without the zone name in <paramref name="rest"/>; false
     /// with a message when the name is ambiguous, has a broken id, or has no time before it.
     /// </summary>
     public static bool TrySplit(string input, IReadOnlyList<TimeZoneEntry> zones, out string rest, out TimeZoneEntry? entry, out string error)
@@ -88,7 +89,12 @@ public static class ZoneLabels
         entry = null;
         error = string.Empty;
 
-        var tokens = rest.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        var all = rest.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        // Trailing date words stay with the time; the zone name may end just before them.
+        var end = all.Length;
+        while (end > 0 && TimeInput.IsDateWord(all[end - 1])) end--;
+        var tail = all[end..];
+        var tokens = all[..end];
         if (tokens.Length == 0 || TimeInput.IsTimeWord(tokens[^1])) return true;
 
         // The user's own labels: the longest one the input ends with.
@@ -137,7 +143,7 @@ public static class ZoneLabels
             return false;
         }
 
-        rest = string.Join(" ", tokens[..^bestLength]);
+        rest = string.Join(" ", tokens[..^bestLength].Concat(tail));
         return true;
     }
 

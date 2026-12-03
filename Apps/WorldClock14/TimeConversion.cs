@@ -373,8 +373,10 @@ public static class TimeInput
         var dateOrder = DateOrders.Resolve(order, CultureInfo.CurrentCulture);
         DateTime? date = null;
         TimeSpan? time = null;
+        string? timeToken = null;
         var hadDate = false;
         var nextWeek = false;
+        var tonight = false;
 
         foreach (var rawToken in tokens)
         {
@@ -389,6 +391,7 @@ public static class TimeInput
             if (time is null && TryTime(token, out var parsedTime))
             {
                 time = parsedTime;
+                timeToken = token;
                 continue;
             }
 
@@ -404,6 +407,7 @@ public static class TimeInput
             {
                 date = calendarDate;
                 hadDate = true;
+                tonight = token == "tonight";
                 continue;
             }
 
@@ -435,13 +439,34 @@ public static class TimeInput
         }
 
         var day = (date ?? today).Date;
-        var wallClock = day.Add(time.Value);
+        var timeOfDay = time.Value;
+        if (tonight) (day, timeOfDay) = Tonight(day, timeOfDay, timeToken!);
+        var wallClock = day.Add(timeOfDay);
         parsed = new ParsedTime
         {
             WallClock = wallClock,
             HadDate = hadDate,
         };
         return true;
+    }
+
+    /// <summary>
+    /// The chosen rule for "tonight": it means the coming night of today, which runs past midnight. So "midnight" is
+    /// 00:00 at the END of today (the start of tomorrow); a time with am, or 00:00-05:59 typed in 24-hour form, is in
+    /// tomorrow's early hours; noon and 12:00-23:59 are today (06:00-11:59 in 24-hour form stays today too, as typed);
+    /// and a bare hour 1-11 with no am/pm means pm ("tonight 9" is 21:00).
+    /// </summary>
+    private static (DateTime Day, TimeSpan Time) Tonight(DateTime day, TimeSpan time, string token)
+    {
+        if (token == "midnight") return (day.AddDays(1), time);
+        if (token == "noon" || token.EndsWith("pm", StringComparison.Ordinal)) return (day, time);
+        if (token.EndsWith("am", StringComparison.Ordinal)) return (day.AddDays(1), time);
+
+        // A bare hour (no leading zero, so not "09") of 1-11 is an evening hour.
+        if (token.Length <= 2 && token[0] != '0' && RxDigits.IsMatch(token) && time.Hours is >= 1 and <= 11)
+            return (day, time.Add(TimeSpan.FromHours(12)));
+
+        return time.Hours < 6 ? (day.AddDays(1), time) : (day, time);
     }
 
     /// <summary>"8 pm" arrives as two tokens; fold a standalone am/pm back onto the hour so both spellings work.</summary>
@@ -486,6 +511,20 @@ public static class TimeInput
         if (lower is "at" or "next" or "in" or "am" or "pm" or "a.m." or "p.m.") return true;
         if (Weekdays.ContainsKey(lower)) return true;
         if (TryTime(lower, out _) || TryDuration(lower, out _)) return true;
+        return TryDate(lower, new DateTime(2000, 1, 1), DateOrder.MonthDay, out _) ||
+               TryDate(lower, new DateTime(2000, 1, 1), DateOrder.DayMonth, out _) ||
+               RxIsoDate.IsMatch(lower) || RxShortDate.IsMatch(lower);
+    }
+
+    /// <summary>
+    /// True for a word that names a day but not a time (a weekday, today/tonight/tomorrow/yesterday, "next", a date), so
+    /// a zone name may sit before it: "8pm JST tomorrow", "20:00 ET wed".
+    /// </summary>
+    public static bool IsDateWord(string token)
+    {
+        var lower = token.ToLowerInvariant().Replace('/', '-');
+        if (lower == "next" || Weekdays.ContainsKey(lower)) return true;
+        if (TryTime(lower, out _)) return false;
         return TryDate(lower, new DateTime(2000, 1, 1), DateOrder.MonthDay, out _) ||
                TryDate(lower, new DateTime(2000, 1, 1), DateOrder.DayMonth, out _) ||
                RxIsoDate.IsMatch(lower) || RxShortDate.IsMatch(lower);
@@ -910,11 +949,18 @@ public static class Converter
         }
 
         var wallClock = parsed.WallClock;
-        if (!TryResolveInstant(wallClock, zone, out var instant, out var ambiguous, out error)) return false;
+        var resolved = TryResolveInstant(wallClock, zone, out var instant, out var ambiguous, out error);
+
+        // A bare time in today's spring-forward gap that is already behind the clock has passed too, so with next
+        // occurrence on it rolls to tomorrow (where it exists) instead of being refused. One still ahead is refused.
+        var passedGap = !resolved && options.NextOccurrence && !parsed.HadDate &&
+                        zone.IsInvalidTime(DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified)) &&
+                        wallClock < TimeZoneInfo.ConvertTime(now, zone).DateTime;
+        if (!resolved && !passedGap) return false;
 
         // A bare time (no date, weekday or "today") that has already passed means the same time tomorrow - opt-in.
         var rolled = false;
-        if (options.NextOccurrence && !parsed.HadDate && instant < now)
+        if (options.NextOccurrence && !parsed.HadDate && (passedGap || instant < now))
         {
             wallClock = wallClock.AddDays(1);
             if (!TryResolveInstant(wallClock, zone, out instant, out ambiguous, out error)) return false;
