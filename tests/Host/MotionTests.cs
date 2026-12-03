@@ -2,6 +2,25 @@ using Xunit;
 
 namespace KosHome.Host.Tests;
 
+public class VersionLabelTests
+{
+    [Fact]
+    public void ReleaseShowsTheFourPartVersion() =>
+        Assert.Equal("KosHome 1.0.0.4", SettingsPage.VersionLabel(new Version(1, 0, 0, 4), isDev: false));
+
+    [Fact]
+    public void DevBuildIsMarked() =>
+        Assert.Equal("KosHome 1.0.0.0 (dev build)", SettingsPage.VersionLabel(new Version(1, 0, 0, 0), isDev: true));
+
+    [Fact]
+    public void MissingVersionDoesNotThrow() =>
+        Assert.Equal("KosHome (version unknown)", SettingsPage.VersionLabel(null, isDev: false));
+
+    [Fact]
+    public void LoadedAssemblyHasAVersion() =>
+        Assert.NotNull(typeof(KosHomePlugin).Assembly.GetName().Version);
+}
+
 public class MotionTests
 {
     private static Spring Run(float fps, float seconds, float target = 1.08f)

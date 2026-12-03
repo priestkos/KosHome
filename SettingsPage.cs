@@ -61,6 +61,17 @@ internal sealed class SettingsPage(KosHomePlugin plugin)
             cfg.ResetLook();
             Save();
         }
+
+        Kos.Section("About", "04");
+        ImGui.TextDisabled(VersionLabel(typeof(KosHomePlugin).Assembly.GetName().Version, KosHomePlugin.PluginInterface.IsDev));
+    }
+
+    /// <summary>"KosHome 1.0.0.4". Releases stamp the assembly version at build time; a dev build says so, because its
+    /// number is the csproj's and not a release's.</summary>
+    internal static string VersionLabel(Version? version, bool isDev)
+    {
+        var text = version is null ? "KosHome (version unknown)" : $"KosHome {version}";
+        return isDev ? text + " (dev build)" : text;
     }
 
     private void Save() => KosHomePlugin.PluginInterface.SavePluginConfig(plugin.Config);
