@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compiles CharacterSync's real path rewrite and backup rotation with no Dalamud, no dev distrib and no game. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CharacterSync.Tests</AssemblyName>
+    <RootNamespace>CharacterSync.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../Apps/CharacterSync/BackupRotation.cs" Link="BackupRotation.cs" />
+    <Compile Include="../../Apps/CharacterSync/SavePathRedirect.cs" Link="SavePathRedirect.cs" />
+  </ItemGroup>
+
+</Project>

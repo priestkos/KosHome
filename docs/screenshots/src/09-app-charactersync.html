@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mock-up: Character Sync inside the tablet</title>
+    <link rel="stylesheet" href="common.css" />
+  </head>
+  <body>
+    <div class="game-backdrop"></div>
+    <div class="mockup-banner">Mock-up</div>
+    <div class="scene-label">Character Sync (/pcharsync) inside the tablet: main character, backups and what to sync</div>
+    <div id="root"></div>
+    <div class="note" style="top: 170px; left: 640px"><b>Character Sync</b> &mdash; set the main character once, and every character loads its hotbars, macros, keybinds and settings from then on. The line under the help text says whether syncing is active this session: it starts only while no character is logged in, so switching the app on mid-game waits for the next game start. Inventory order, gear sets and UI state always stay per character. One backup of every character's save files is taken per game start.</div>
+    <script src="mock.js"></script>
+    <script>
+      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, wallpaper: true, bodyThumb: 210 }, "Dalamud.CharacterSync", KH.charsyncBody({ status: "Syncing is active this session.", main: "Wol Adventurer on World", mainCid: "0040000000000001", current: "Wol Companion on World", currentCid: "0040000000000002", keep: 7, oldBackups: true }));
+    </script>
+  </body>
+</html>

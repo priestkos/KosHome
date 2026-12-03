@@ -30,6 +30,15 @@ public static class AppConfigJson
     /// Anything else in a settings file is refused rather than instantiated.</summary>
     private sealed class AppTypeBinder(string appId) : ISerializationBinder
     {
+        /// <summary>Apps whose old type names do not start with their id. CharacterSync's assembly is Dalamud.CharacterSync,
+        /// its types lived in Dalamud.CharacterSync.* and, in configs saved before upstream 233ff4d (2026-02), in
+        /// Dalamud.RichPresence.* (a namespace copied from another plugin).</summary>
+        private static readonly Dictionary<string, (string Old, string New)[]> Renames = new()
+        {
+            ["Dalamud.CharacterSync"] = [("Dalamud.CharacterSync.", "KosHome.Apps.CharacterSync."),
+                                         ("Dalamud.RichPresence.", "KosHome.Apps.CharacterSync.")],
+        };
+
         private static readonly Assembly Kos = typeof(AppTypeBinder).Assembly;
         private static readonly Assembly Core = typeof(object).Assembly;
         private static readonly string KosName = Kos.GetName().Name!;
@@ -62,6 +71,17 @@ public static class AppConfigJson
 
             var asm = n.AssemblyName?.Name;
             var name = n.FullName;
+            if (asm == appId && Renames.TryGetValue(appId, out var renames))
+            {
+                foreach (var (old, @new) in renames)
+                {
+                    if (name.StartsWith(old, StringComparison.Ordinal))
+                        return Kos.GetType(@new + name[old.Length..]);
+                }
+
+                return null;
+            }
+
             if (asm == appId && (name == appId || name.StartsWith(appId + ".", StringComparison.Ordinal)))
                 return Kos.GetType("KosHome.Apps." + name);
             if (asm == KosName && name.StartsWith("KosHome.", StringComparison.Ordinal))

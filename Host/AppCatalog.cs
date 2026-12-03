@@ -8,6 +8,8 @@ internal static class AppCatalog
             pi => pi.Create<Apps.Aetherpath.Plugin>()),
         new("Calc14", "Calc14", "A fast, pretty calculator.", "/calc", false,
             pi => pi.Create<Apps.Calc14.Calc14Plugin>()),
+        new(Apps.CharacterSync.CharacterSyncPlugin.AppId, "Character Sync", "Every character uses your main character's hotbars, macros, keybinds and settings.", "/pcharsync", true,
+            pi => pi.Create<Apps.CharacterSync.CharacterSyncPlugin>()),
         new("FrontlineAdvisor", "FrontlineAdvisor", "Who is winning, who to hit, who is about to matter.", "/fla", true,
             pi => pi.Create<Apps.FrontlineAdvisor.Plugin>()),
         new("GateAlert", "Gate Alert", "Yells at you the moment your GATE opens in the Gold Saucer.", "/gatealert, /gatetest", true,

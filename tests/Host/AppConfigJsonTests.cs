@@ -4,6 +4,7 @@ using Xunit;
 using Quill = KosHome.Apps.Quill14;
 using Clock = KosHome.Apps.WorldClock14;
 using Lock = KosHome.Apps.KeyLock;
+using Sync = KosHome.Apps.CharacterSync.Config;
 
 namespace KosHome.Host.Tests;
 
@@ -82,14 +83,74 @@ public class AppConfigJsonTests
         Assert.Throws<JsonSerializationException>(() => AppConfigJson.Deserialize<Quill.Configuration>(json, "Quill14"));
     }
 
-    /// <summary>Apps with a settings class (Calc14 has none).</summary>
+    // A CharacterSync file as the standalone plugin saved it before upstream 233ff4d renamed the namespace (synthetic values).
+    private const string OldSync = """
+        {
+          "$type": "Dalamud.RichPresence.Config.CharacterSyncConfig, Dalamud.CharacterSync",
+          "IsEnabled": true,
+          "SyncHotbars": false,
+          "SyncMacro": true,
+          "Cid": 18014398509481985,
+          "SetName": "Main on World",
+          "BackupCount": 3,
+          "Version": 0
+        }
+        """;
+
+    [Theory]
+    [InlineData("Dalamud.RichPresence.Config.CharacterSyncConfig")]   // saved before upstream 233ff4d (the user's own file)
+    [InlineData("Dalamud.CharacterSync.Config.CharacterSyncConfig")]  // saved since
+    public void OldCharacterSyncConfigKeepsTheMainCharacter(string oldType)
+    {
+        var json = OldSync.Replace("Dalamud.RichPresence.Config.CharacterSyncConfig", oldType);
+        Assert.Contains($"\"{oldType}, Dalamud.CharacterSync\"", json); // control: the JSON really carries the old name
+        var c = AppConfigJson.Deserialize<Sync.CharacterSyncConfig>(json, "Dalamud.CharacterSync")!;
+        Assert.Equal((0x0040_0000_0000_0001UL, "Main on World", false, true, 3), (c.Cid, c.SetName, c.SyncHotbars, c.SyncMacro, c.BackupCount));
+        Assert.True(c.SyncHudLayout); // absent from old files: on, because the old plugin always synced ADDON.DAT
+    }
+
+    [Theory]
+    [InlineData("Dalamud.Plugin.DalamudPluginInterface, Dalamud.CharacterSync")]           // old assembly, outside its namespaces
+    [InlineData("Dalamud.RichPresence.Config.CharacterSyncConfig, Dalamud.RichPresence")]  // old namespace, other assembly
+    public void UnexpectedCharacterSyncTypeNamesAreRefused(string type)
+    {
+        var json = OldSync.Replace("\"Dalamud.RichPresence.Config.CharacterSyncConfig, Dalamud.CharacterSync\"", JsonConvert.ToString(type));
+        Assert.Throws<JsonSerializationException>(() => AppConfigJson.Deserialize<Sync.CharacterSyncConfig>(json, "Dalamud.CharacterSync"));
+    }
+
+    [Fact]
+    public void CharacterSyncSavedConfigUsesKosHomeNamesAndReloads()
+    {
+        var json = AppConfigJson.Serialize(AppConfigJson.Deserialize<Sync.CharacterSyncConfig>(OldSync, "Dalamud.CharacterSync")!);
+        Assert.Contains("\"KosHome.Apps.CharacterSync.Config.CharacterSyncConfig, KosHome\"", json);
+        var again = AppConfigJson.Deserialize<Sync.CharacterSyncConfig>(json, "Dalamud.CharacterSync")!;
+        Assert.Equal(json, AppConfigJson.Serialize(again));
+    }
+
+    /// <summary>The user's own CharacterSync file, read in place: the main character must survive the move. No-op elsewhere.</summary>
+    [Fact]
+    public void LocalOldCharacterSyncConfigKeepsTheMainCharacter()
+    {
+        var appData = Environment.GetEnvironmentVariable("APPDATA");
+        var path = appData is null ? null : Path.Combine(appData, "XIVLauncher", "pluginConfigs", "Dalamud.CharacterSync.json");
+        if (path is null || !File.Exists(path))
+            return;
+        var text = File.ReadAllText(path);
+        var raw = Newtonsoft.Json.Linq.JObject.Parse(text);
+        var c = AppConfigJson.Deserialize<Sync.CharacterSyncConfig>(text, "Dalamud.CharacterSync")!;
+        Assert.Equal((ulong?)raw["Cid"] ?? 0, c.Cid);
+        Assert.Equal((bool?)raw["SyncHotbars"] ?? true, c.SyncHotbars);
+    }
+
+    /// <summary>Apps with a settings class named Configuration (Calc14 has none; CharacterSync keeps its old
+    /// CharacterSyncConfig and is tested above).</summary>
     public static IEnumerable<object[]> Apps() =>
         AppCatalog.All.Where(a => typeof(AppCatalog).Assembly.GetType($"KosHome.Apps.{a.Id}.Configuration") is not null)
                   .Select(a => new object[] { a.Id });
 
     [Fact]
-    public void NineOfTenAppsHaveSettings() =>
-        Assert.Equal((10, 9), (AppCatalog.All.Length, Apps().Count()));
+    public void NineOfElevenAppsHaveConfigurationClasses() =>
+        Assert.Equal((11, 9), (AppCatalog.All.Length, Apps().Count()));
 
     [Theory]
     [MemberData(nameof(Apps))]

@@ -2,7 +2,7 @@
 
 # KosHome
 
-One home for the PriestKos plugin tools. Ten former standalone Dalamud plugins live here as **apps** you switch on
+One home for the PriestKos plugin tools. Eleven former standalone Dalamud plugins live here as **apps** you switch on
 and off from one window, laid out like a tablet: a home screen of app icons on frosted glass.
 
 `/koshome` · Dalamud API 15 · .NET 10
@@ -23,6 +23,7 @@ These images are **mock-ups** (HTML rendered to PNG). They are not real in-game 
 | ![Aetherpath settings tab mock-up](docs/screenshots/06-app-aetherpath-settings.png) | **Window tabs** — Aetherpath's main and settings windows as tabs; the settings page scrolls (tablet resized wider). |
 | ![Quill14 inside the tablet mock-up](docs/screenshots/07-app-quill14.png) | **Quill14** — a Say draft with marker buttons, the split preview with its byte count, and Send. |
 | ![KeyLock inside the tablet mock-up](docs/screenshots/08-app-keylock.png) | **KeyLock** — Swap, Restore and Status in chat, and whether this character is swapped (tablet resized shorter). |
+| ![Character Sync inside the tablet mock-up](docs/screenshots/09-app-charactersync.png) | **Character Sync** — the main character, whether syncing is active this session, backups and a switch per save file. |
 
 ### Mock-up video
 
@@ -37,6 +38,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 |---|---|
 | Aetherpath | Prices every way to get where you're going, and where your free and favored slots earn the most gil. |
 | Calc14 | A fast, pretty calculator. |
+| Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
 | Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
@@ -47,7 +49,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.
-- **Home** has a clock card (local time, Eorzea time, "N of 10 running"), the WorldClock14 widget (click a zone to copy
+- **Home** has a clock card (local time, Eorzea time, "N of 11 running"), the WorldClock14 widget (click a zone to copy
   it for chat; buttons copy all, open the `/tz` converter and its settings) and an icon per app that is switched on. **Apps that are switched off are not
   shown on Home**; when every app is off, Home says "Every app is switched off. Switch them on in Apps (the dock)."
 - **Icons:** click to open the app, or to show it again when it is already open. A light under the name means its window is open; a dimmed icon with an orange dot
@@ -99,6 +101,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | --- | --- |
 | `/koshome` | Open or close the tablet |
 | `/aetherpath`, `/ap` | Aetherpath; `cfg`, `config` or `settings` opens its settings |
+| `/pcharsync` | Character Sync settings |
 | `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) adds `expression = result` to its history |
 | `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
@@ -147,13 +150,13 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 ## Tests
 
-A host xUnit suite (67 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan) and eleven app suites from the standalone plugins: xUnit for Calc14 (53), Quill14 (70) and
-Wardrobe14 (10); console checks for FrontlineAdvisor (185), GateAlert (52), KeyLock (65), Nameplate Offset (25),
-VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All twelve run in CI before the build.
+A host xUnit suite (73 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
+defaults, version label, no-network scan) and twelve app suites from the standalone plugins: xUnit for Calc14 (53), Quill14 (70) and
+Wardrobe14 (10); console checks for Character Sync (72), FrontlineAdvisor (185), GateAlert (52), KeyLock (65), Nameplate Offset (25),
+VenueLedger (228), WorldClock14 (550,827) and Aetherpath (logic and maths). All thirteen run in CI before the build.
 
 ```
-powershell -File tests/run-all.ps1    # 12 test projects
+powershell -File tests/run-all.ps1    # 13 test projects
 ```
 
 ## Limits
@@ -165,6 +168,10 @@ powershell -File tests/run-all.ps1    # 12 test projects
   (`Character.Battalion`) are not checked in a match yet. Your team is still set by hand with `/fla team`.
 - Home has no scrollbar: in a short tablet, scroll the mouse wheel to reach icons below the edge.
 - Frosted glass is skipped for a window popped out of the game window.
+- Character Sync redirects save files only when it started while no character was logged in (normally with the game).
+  Switched on mid-game, it waits for the next game start, because the logged-in character's files are already loaded.
+  Its backups (one per game start) go to `pluginConfigs/KosHome/Dalamud.CharacterSync/backups`; the standalone
+  plugin's backups stay where they were. Its file hook is not tested in game yet.
 - The no-network test scans KosHome.dll only, not the bundled Penumbra and Glamourer API libraries.
 
 ## Layout
@@ -175,7 +182,7 @@ MainWindow.cs        the tablet: pages, dock, quick launcher
 SettingsPage.cs      KosHome Settings
 Configuration.cs     tablet settings, switched-off apps, shortcuts
 Host/                app contract, catalog, per-app settings, motion
-Apps/<Name>/         the ten apps
+Apps/<Name>/         the eleven apps
 Assets/Apps/         app icons
 KosLib/              UI library (git submodule)
 tests/               test suites, run-all.ps1

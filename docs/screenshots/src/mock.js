@@ -7,6 +7,7 @@
   const APPS = [
     { id: "Aetherpath", name: "Aetherpath", summary: "Prices every way to get where you're going - and tells you where your free and favored slots earn the most gil.", commands: "/aetherpath, /ap", settings: true },
     { id: "Calc14", name: "Calc14", summary: "A fast, pretty calculator.", commands: "/calc", settings: false },
+    { id: "Dalamud.CharacterSync", name: "Character Sync", summary: "Every character uses your main character's hotbars, macros, keybinds and settings.", commands: "/pcharsync", settings: true },
     { id: "FrontlineAdvisor", name: "FrontlineAdvisor", summary: "Who is winning, who to hit, who is about to matter.", commands: "/fla", settings: true },
     { id: "GateAlert", name: "Gate Alert", summary: "Yells at you the moment your GATE opens in the Gold Saucer.", commands: "/gatealert, /gatetest", settings: true },
     { id: "KeyLock", name: "KeyLock", summary: "Moves movement off WASD and jump off Space on demand, and puts them back.", commands: "/keylock", settings: false },
@@ -234,6 +235,30 @@
       `<div class="row" style="margin-top:8px">${btn("Swap")}${btn("Restore")}${btn("Status in chat")}</div>`;
   }
 
+  // Apps/CharacterSync/Interface/ConfigWindow.cs Draw, logged in with a main character set; the status line is
+  // CharacterSyncPlugin.Status after the hook went in at the title screen.
+  function charsyncBody(s) {
+    const lines = [
+      "This window allows you to configure Character Sync.",
+      "Click the button below while being logged in on your main character - all logins from now on will use this character's save data!",
+      "None of your save data will be modified.",
+      "Please note that it is recommended to restart your game after changing these settings.",
+      "Changes are saved automatically.",
+    ];
+    const syncs = ["Sync Hotbars", "Sync Macros", "Sync Keybinds", "Sync Chatlog Settings", "Sync Character Settings", "Sync Keyboard Settings",
+      "Sync Gamepad Settings", "Sync Card Sets and Verminion Settings", "Sync HUD Layout (ADDON.DAT)"];
+    return lines.map((l) => `<div class="wrap">${esc(l)}</div>`).join("") +
+      `<div class="wrap" style="margin-top:6px">${esc(s.status)}</div><div class="sep"></div>` +
+      `<div>${check(true, "Enable syncing")}</div>` +
+      `<div class="row">${btn("Set save data to current character")}${btn("Clear main character")}</div>` +
+      `<div class="wrap">Currently set to ${esc(s.main)} (FFXIV_CHR${s.mainCid})</div>` +
+      `<div class="wrap" style="margin-top:6px">The logged in character is ${esc(s.current)} (FFXIV_CHR${s.currentCid})</div>` +
+      `<div class="row" style="margin-top:14px">Backups to keep: <span class="field" style="width:150px">${s.keep}</span></div>` +
+      `<div class="row">${btn("Open Backups Folder")}${s.oldBackups ? btn("Open old plugin's backups") : ""}</div>` +
+      syncs.map((n) => `<div>${check(true, n)}</div>`).join("") +
+      `<div class="sep"></div><div class="row">${btn("Close")}</div>`;
+  }
+
   // Apps/Calc14/CalculatorWindow.cs
   function calcBody(c) {
     const keys = ["AC", "CE", "&#x232B;", "&#xF7;", "7", "8", "9", "&#xD7;", "4", "5", "6", "&#x2212;", "1", "2", "3", "+", "%", "0", ".", "="];
@@ -245,5 +270,5 @@
       ${button("", "Clear History").replace('<span class="g"></span>', "")}`;
   }
 
-  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, icon, esc, section, sw, button };
+  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, icon, esc, section, sw, button };
 })();
