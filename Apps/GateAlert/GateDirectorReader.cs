@@ -51,10 +51,11 @@ internal static unsafe class GateDirectorReader
     public static bool TryMapPoint(GateDirectorSnapshot snapshot, IDataManager data, out GateMapPoint point)
     {
         point = default;
-        if (!snapshot.HasDirector || snapshot.MapMarkerLevelId == 0)
+        var levelId = GateDirectorReading.MapLevel(snapshot);
+        if (levelId == 0)
             return false;
 
-        if (!data.GetExcelSheet<Level>().TryGetRow(snapshot.MapMarkerLevelId, out var level))
+        if (!data.GetExcelSheet<Level>().TryGetRow(levelId, out var level))
             return false;
 
         return GateMapLink.TryBuild(level.Territory.RowId, level.Map.RowId, level.X, level.Z, out point);

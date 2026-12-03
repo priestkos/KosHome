@@ -208,7 +208,25 @@ internal static class Program
             && lines.Any(l => l.Contains("01:30"))
             && lines.Any(l => l.Contains("123")));
         Check("probe with no director says so", GateDirectorReading.Describe(default, 0).Any(l => l.Contains("no GATE director")));
-        Check("probe with a past end time does not go negative", GateDirectorReading.Describe(Director(1, 1), 5_000).All(l => !l.Contains("-")));
+        var past = GateDirectorReading.Describe(new GateDirectorSnapshot(true, 1, 1, 0, 4_910, 0), 5_000);
+        Check("probe with a past end time shows 00:00 left", past.Any(l => l.StartsWith("time left 00:00 ")));
+        var long_ = GateDirectorReading.Describe(new GateDirectorSnapshot(true, 1, 1, 0, 5_000 + 3_700, 0), 5_000);
+        Check("probe over an hour keeps the hours (1:01:40)", long_.Any(l => l.StartsWith("time left 1:01:40 ")));
+
+        // GA-2: the master switch stops the poll; the game-state options choose what it does when armed.
+        Check("paused: no director poll even with both game-state options on", GateDirectorReading.PollMode(false, true, true) == DirectorPoll.Off);
+        Check("paused with only the map link on: no poll", GateDirectorReading.PollMode(false, false, true) == DirectorPoll.Off);
+        Check("armed + game state: full poll", GateDirectorReading.PollMode(true, true, false) == DirectorPoll.Full);
+        Check("armed + map link only: map-only poll", GateDirectorReading.PollMode(true, false, true) == DirectorPoll.MapOnly);
+        Check("armed, both options off: no poll", GateDirectorReading.PollMode(true, false, false) == DirectorPoll.Off);
+
+        // GA-5: the map flag only points at a GATE you can still join; the probe keeps the raw level.
+        Check("open GATE: map flag at its level", GateDirectorReading.MapLevel(Director(7, 2, 0, 123)) == 123);
+        Check("joined GATE: no map flag", GateDirectorReading.MapLevel(Director(7, 2, GateDirectorReading.FlagJoined, 123)) == 0);
+        Check("finished GATE: no map flag", GateDirectorReading.MapLevel(Director(7, 2, GateDirectorReading.FlagFinished, 123)) == 0);
+        Check("no director: no map flag", GateDirectorReading.MapLevel(default) == 0);
+        Check("joined GATE: the probe still prints the raw level",
+            GateDirectorReading.Describe(Director(7, 2, GateDirectorReading.FlagJoined, 123), 0).Any(l => l == "map marker level 123"));
     }
 
     // ---- map flag: Level row of the director's map marker -> raw map link (world x/z * 1000, Dalamud MapLinkPayload) ----
@@ -377,6 +395,16 @@ internal static class Program
         tracker.TryStart(cliff, At0000, 3, 45);
         tracker.Cancel();
         Check("stop nagging cancels the reminders", !tracker.TryReminder(At0000.AddMinutes(2), _ => true, 45, out _, out _, out _));
+
+        // GA-4: from :18 a start line already counts for the next slot, so the old GATE's reminders end there.
+        tracker = new GateAlertTracker();
+        tracker.TryStart(cliff, new DateTime(2026, 12, 3, 10, 17, 0, DateTimeKind.Utc), 3, 60);
+        Check("no reminder inside the next slot's early window (10:18:30)",
+            !tracker.TryReminder(new DateTime(2026, 12, 3, 10, 18, 30, DateTimeKind.Utc), _ => true, 60, out _, out _, out _));
+        tracker = new GateAlertTracker();
+        tracker.TryStart(cliff, new DateTime(2026, 12, 3, 10, 16, 0, DateTimeKind.Utc), 3, 60);
+        Check("a reminder just before the early window still fires (10:17:59)",
+            tracker.TryReminder(new DateTime(2026, 12, 3, 10, 17, 59, DateTimeKind.Utc), _ => true, 60, out _, out _, out _));
 
         // ---- G5: client-language text from the game's own sheets ----
         Check("lnum1 cases of the Japanese 2450 template", GateLexicon.SwitchCases(Ja2450Macro, "lnum1").SequenceEqual(["ワンダースクウェア東", "イベントスクウェア", "ラウンドスクウェア", "くじテンダーボード"]));

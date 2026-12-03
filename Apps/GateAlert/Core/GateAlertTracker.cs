@@ -43,7 +43,8 @@ public sealed class GateAlertTracker
         this.RepeatTotal = Math.Clamp(repeatCount, 1, 10);
         this.RepeatsRemaining = this.RepeatTotal - 1;
         this.nextRepeatAt = nowUtc.AddSeconds(Math.Clamp(intervalSeconds, 5, 300));
-        this.nagUntil = GateSchedule.SlotStart(current + 1);
+        // The next slot already claims start lines from EarlyTolerance before it, so the reminders stop there.
+        this.nagUntil = GateSchedule.SlotStart(current + 1) - GateSchedule.EarlyTolerance;
         return true;
     }
 
