@@ -12,7 +12,7 @@ namespace KosHome.Apps.WorldClock14.LogicTests;
 /// running. Two jobs: a self-checking assertion suite, and --dump, which writes a grid another timezone
 /// implementation can be compared against.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int checks;
     private static int failures;
@@ -63,6 +63,7 @@ internal static class Program
         ViewCache();
         Section("W8 long labels are ellipsized");
         LabelFit();
+        RunFeatureSections();
 
         Console.WriteLine();
         Console.WriteLine($"{checks} checks, {failures} failures");

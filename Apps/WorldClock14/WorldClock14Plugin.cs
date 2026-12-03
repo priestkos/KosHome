@@ -128,12 +128,12 @@ public sealed class Plugin : IKosApp, IKosWidget
         if (lowered == "now")
         {
             var rows = Converter.Convert(now, baseZone, configuration.Zones);
-            Deliver(rows, TimeFmt.Full(TimeZoneInfo.ConvertTime(now, baseZone), configuration.Format.Use24Hour));
+            Deliver(rows, TimeFmt.Full(TimeZoneInfo.ConvertTime(now, baseZone), configuration.Format.Use24Hour), configuration.BaseZone.DisplayLabel);
             return;
         }
 
-        if (!Converter.TryBuildRows(args, now, configuration.BaseZone, configuration.Zones, configuration.DateOrder,
-                out var parsedRows, out var parsed, out var ambiguous, out var error))
+        if (!Converter.TryConvert(args, now, configuration.BaseZone, configuration.Zones, configuration.Input(),
+                out var result, out var error))
         {
             Log.Warning("[WorldClock14] " + error + " (input: \"" + args + "\")");
             EchoError(CommandText.ParseError(args, error));
@@ -141,18 +141,18 @@ public sealed class Plugin : IKosApp, IKosWidget
             return;
         }
 
-        if (ambiguous)
+        if (result.Ambiguous)
         {
-            var warning = Converter.AmbiguityWarning(parsed.WallClock, configuration.BaseZone);
+            var warning = Converter.AmbiguityWarning(result.WallClock, result.ReadIn);
             Log.Warning("[WorldClock14] " + warning + " (input: \"" + args + "\")");
             Echo(warning);
         }
 
-        // Always the full date, so a misread short date (07/10) shows where it was typed.
-        Deliver(parsedRows, TimeFmt.Echo(parsed.WallClock, configuration.Format.Use24Hour));
+        // Always the full date (and the zone it was read in), so a misread date or zone shows where it was typed.
+        Deliver(result.Rows, result.Describe(configuration.Format.Use24Hour, withZone: false), result.ZoneName);
     }
 
-    private void Deliver(System.Collections.Generic.List<ConversionRow> rows, string description)
+    private void Deliver(System.Collections.Generic.List<ConversionRow> rows, string description, string readInLabel)
     {
         var text = ChatFormatter.Build(rows, configuration.Format);
         if (text.Length == 0)
@@ -164,7 +164,7 @@ public sealed class Plugin : IKosApp, IKosWidget
 
         if (configuration.CopyFromCommand) QueueCopy(text);
         if (configuration.LogFromCommand) Log.Info("[WorldClock14] " + description + " -> " + text);
-        Echo(CommandText.Result(description, configuration.BaseZone.DisplayLabel, text, configuration.CopyFromCommand));
+        Echo(CommandText.Result(description, readInLabel, text, configuration.CopyFromCommand));
     }
 
     /// <summary>Local chat log only (IChatGui.Print queues a message for this client's log; nothing is sent).</summary>

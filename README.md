@@ -45,7 +45,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Nameplate Offset | Raise or lower the nameplate above a character's head. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |
 | VenueLedger | Every venue you know, on one clock. |
-| WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat. |
+| WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat (or as a Discord timestamp); an optional Eorzea time row; zones reorder by drag. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.
 - **Home** has a clock card (local time, Eorzea time, "N of 10 running"), the WorldClock14 widget (click a zone to copy
@@ -109,7 +109,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/npoffset [yalms]` | Nameplate Offset; a number sets the height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |
-| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `now`, `config`, `help` |
+| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `8pm JST` / `20:00 ET` reads the time in that zone (a label from your list, or a common name; one that could mean several zones, like `CST`, is refused); `noon`, `midnight`, `in 2h`, `in 1h30m`, `830pm`, `8.30pm`, `20.30`; `ET 20:00` is Eorzea time (the next time it comes round); a setting rolls a time already past today to tomorrow (off by default); `now`, `config`, `help` |
 | `/tzconfig` | WorldClock14 settings |
 
 The cog in `/xlplugins` opens KosHome Settings.

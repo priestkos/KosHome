@@ -16,5 +16,10 @@
     <Compile Include="..\..\..\Apps\WorldClock14\TimeConversion.cs" />
     <Compile Include="..\..\..\Apps\WorldClock14\Defaults.cs" />
     <Compile Include="..\..\..\Apps\WorldClock14\UiLogic.cs" />
+    <Compile Include="..\..\..\Apps\WorldClock14\ZoneLabels.cs" />
+    <Compile Include="..\..\..\Apps\WorldClock14\EorzeaClock.cs" />
+    <!-- The host's clock card, so the app's Eorzea maths is checked against the clock the tablet already shows. -->
+    <Compile Include="..\..\..\Host\Motion.cs" />
+    <Using Include="System" />
   </ItemGroup>
 </Project>

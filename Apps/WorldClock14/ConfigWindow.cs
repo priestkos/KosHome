@@ -26,6 +26,11 @@ public sealed class ConfigWindow : Window, IDisposable
     // "Reset to defaults" wipes zones, base zone and format: the first click only arms it.
     private readonly TwoStepConfirm resetConfirm = new();
 
+    // Drag-to-reorder: the grab handle starts it, the rows' edges (this frame) say where the mouse is.
+    private readonly DragReorder drag = new();
+    private readonly List<float> rowTops = new();
+    private readonly List<float> rowBottoms = new();
+
     public ConfigWindow(Configuration config, Action<string>? requestCopy = null)
         : base("WorldClock14 settings###WorldClock14Config")
     {
@@ -52,6 +57,8 @@ public sealed class ConfigWindow : Window, IDisposable
         ImGui.Spacing();
         DrawFormat();
         ImGui.Spacing();
+        DrawWidgetOptions();
+        ImGui.Spacing();
         DrawPreview();
         ImGui.Spacing();
         DrawFooter();
@@ -62,20 +69,43 @@ public sealed class ConfigWindow : Window, IDisposable
     private void DrawZones()
     {
         ImGui.TextUnformatted("Zones");
-        ImGui.TextUnformatted("Order is the order they appear in the copied line.");
+        ImGui.TextUnformatted("Order is the order they appear in the copied line. Drag a row by its handle, or use ^ and v.");
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX;
-        if (!ImGui.BeginTable("##tzconfigzones", 5, flags)) return;
+        if (!ImGui.BeginTable("##tzconfigzones", 6, flags)) return;
 
+        ImGui.TableSetupColumn("##grab", ImGuiTableColumnFlags.WidthFixed, 20 * ImGuiHelpers.GlobalScale);
         ImGui.TableSetupColumn("On", ImGuiTableColumnFlags.WidthFixed, 26 * ImGuiHelpers.GlobalScale);
         ImGui.TableSetupColumn("Label", ImGuiTableColumnFlags.WidthFixed, 96 * ImGuiHelpers.GlobalScale);
         ImGui.TableSetupColumn("Zone", ImGuiTableColumnFlags.WidthStretch, 1f);
         ImGui.TableSetupColumn("Now", ImGuiTableColumnFlags.WidthFixed, 78 * ImGuiHelpers.GlobalScale);
         ImGui.TableSetupColumn("##row", ImGuiTableColumnFlags.WidthFixed, 96 * ImGuiHelpers.GlobalScale);
 
+        rowTops.Clear();
+        rowBottoms.Clear();
         for (var i = 0; i < config.Zones.Count; i++) DrawZoneRow(i);
 
         ImGui.EndTable();
+        // Each row ends where the next begins; the last one at the table's bottom edge.
+        for (var i = 0; i < rowTops.Count; i++)
+            rowBottoms.Add(i + 1 < rowTops.Count ? rowTops[i + 1] : ImGui.GetItemRectMax().Y);
+        UpdateDrag();
+    }
+
+    /// <summary>While the handle is held, the dragged zone follows the mouse; on release the new order is saved once.</summary>
+    private void UpdateDrag()
+    {
+        if (drag.Dragging < 0) return;
+
+        if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
+        {
+            drag.Update(config.Zones, ImGui.GetMousePos().Y, rowTops, rowBottoms);
+            ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNs);
+        }
+        else if (drag.End())
+        {
+            Save();
+        }
     }
 
     private void DrawZoneRow(int index)
@@ -87,6 +117,16 @@ public sealed class ConfigWindow : Window, IDisposable
         ImGui.TableNextRow();
 
         ImGui.TableSetColumnIndex(0);
+        rowTops.Add(ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().CellPadding.Y);
+        ImGui.PushID(index);
+        if (index == drag.Dragging)
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(ImGuiCol.HeaderActive));
+        ImGui.Button("=##grab", new Vector2(18, 0) * ImGuiHelpers.GlobalScale);
+        if (ImGui.IsItemActivated()) drag.Begin(index, config.Zones.Count);
+        if (ImGui.IsItemHovered() && drag.Dragging < 0) ImGui.SetTooltip("Drag to move this zone up or down.");
+        ImGui.PopID();
+
+        ImGui.TableSetColumnIndex(1);
         ImGui.PushID(index);
         var enabled = zone.Enabled;
         if (ImGui.Checkbox("##enabled", ref enabled))
@@ -96,14 +136,14 @@ public sealed class ConfigWindow : Window, IDisposable
         }
         ImGui.PopID();
 
-        ImGui.TableSetColumnIndex(1);
+        ImGui.TableSetColumnIndex(2);
         ImGui.PushID(index);
         ImGui.SetNextItemWidth(-1);
         var label = zone.Label;
         if (ImGui.InputText("##label", ref label, 24)) zone.Label = label;
         if (ImGui.IsItemDeactivatedAfterEdit()) Save();
 
-        ImGui.TableSetColumnIndex(2);
+        ImGui.TableSetColumnIndex(3);
         if (zone.IsFixed)
         {
             ImGui.SetNextItemWidth(-1);
@@ -139,7 +179,7 @@ public sealed class ConfigWindow : Window, IDisposable
             }
         }
 
-        ImGui.TableSetColumnIndex(3);
+        ImGui.TableSetColumnIndex(4);
         var live = ZoneResolver.Resolve(zone);
         if (live is null)
         {
@@ -151,7 +191,7 @@ public sealed class ConfigWindow : Window, IDisposable
             ImGui.TextUnformatted((offset < TimeSpan.Zero ? "-" : "+") + offset.Duration().ToString(@"hh\:mm"));
         }
 
-        ImGui.TableSetColumnIndex(4);
+        ImGui.TableSetColumnIndex(5);
         DrawRowButtons(index);
         ImGui.PopID();
     }
@@ -286,6 +326,16 @@ public sealed class ConfigWindow : Window, IDisposable
 
         ImGui.SameLine();
         ImGui.TextDisabled(DateOrders.Describe(config.DateOrder, CultureInfo.CurrentCulture));
+
+        var next = config.NextOccurrence;
+        if (ImGui.Checkbox("A time that has already passed today means tomorrow##tznext", ref next))
+        {
+            config.NextOccurrence = next;
+            Save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Off: 20:00 is always today's 20:00. On: once today's has passed, tomorrow's. A typed date, weekday or \"today\" is never moved.");
     }
 
     private static readonly DateOrder[] DateOrderChoices = { DateOrder.Auto, DateOrder.DayMonth, DateOrder.MonthDay };
@@ -317,6 +367,8 @@ public sealed class ConfigWindow : Window, IDisposable
             Save();
         }
 
+        DrawCopyStyle();
+
         var multi = config.Format.MultiLine;
         if (ImGui.Checkbox("One zone per line##fmulti", ref multi))
         {
@@ -342,6 +394,69 @@ public sealed class ConfigWindow : Window, IDisposable
         var suffix = config.Format.Suffix;
         if (ImGui.InputText("Suffix##fsuf", ref suffix, 32)) config.Format.Suffix = suffix;
         if (ImGui.IsItemDeactivatedAfterEdit()) Save();
+    }
+
+    private static readonly string[] CopyStyleNames = { "Zone line", "Discord timestamp" };
+    private static readonly DiscordStyle[] DiscordChoices = { DiscordStyle.LongDateTime, DiscordStyle.ShortTime, DiscordStyle.Relative };
+
+    /// <summary>Copy as the zone line (default) or as one Discord timestamp, with its style.</summary>
+    private void DrawCopyStyle()
+    {
+        var copy = FormatOptions.NormalizeCopy(config.Format.Copy);
+        ImGui.SetNextItemWidth(170 * ImGuiHelpers.GlobalScale);
+        if (ImGui.BeginCombo("Copy as##fcopy", CopyStyleNames[(int)copy]))
+        {
+            for (var i = 0; i < CopyStyleNames.Length; i++)
+            {
+                if (ImGui.Selectable(CopyStyleNames[i], (int)copy == i))
+                {
+                    config.Format.Copy = (CopyStyle)i;
+                    Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Discord timestamp copies <t:...>, which Discord shows in each reader's own time zone. In game chat it stays as that text.");
+
+        if (copy != CopyStyle.Discord) return;
+
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(190 * ImGuiHelpers.GlobalScale);
+        if (ImGui.BeginCombo("##fdiscord", ChatFormatter.DiscordStyleName(config.Format.Discord)))
+        {
+            foreach (var style in DiscordChoices)
+            {
+                if (ImGui.Selectable(ChatFormatter.DiscordStyleName(style), FormatOptions.NormalizeDiscord(config.Format.Discord) == style))
+                {
+                    config.Format.Discord = style;
+                    Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("t: 16:30.  F: Wednesday, 7 October 2026 16:30.  R: in 2 hours. Discord words it in the reader's language.");
+    }
+
+    // ------------------------------------------------------------------ widget
+
+    private void DrawWidgetOptions()
+    {
+        ImGui.TextUnformatted("Home widget");
+        var showEt = config.ShowEorzeaRow;
+        if (ImGui.Checkbox("Show Eorzea time (ET)##tzet", ref showEt))
+        {
+            config.ShowEorzeaRow = showEt;
+            Save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Adds an ET row under your zones. One Eorzean hour is 175 real seconds; /tz ET 20:00 finds the next time it comes round.");
     }
 
     // ------------------------------------------------------------------ preview
@@ -426,6 +541,7 @@ public sealed class ConfigWindow : Window, IDisposable
     public override void OnClose()
     {
         resetConfirm.Cancel();
+        drag.End();
         config.Save();
     }
 
