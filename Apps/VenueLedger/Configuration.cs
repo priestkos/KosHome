@@ -27,6 +27,14 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Default timezone for a brand-new venue: the system's own, read live.</summary>
     public string NewVenueZone { get; set; } = string.Empty;
 
+    /// <summary>"Opens soon" alerts for favourites. Off until the user turns them on; older configs load as off.</summary>
+    public bool AlertsEnabled { get; set; }
+
+    /// <summary>How many minutes before a favourite opens the alert fires.</summary>
+    public int AlertMinutes { get; set; } = 15;
+
+    public AlertChannel AlertChannel { get; set; } = AlertChannel.Toast;
+
     /// <summary>Repairs anything a hand-edited config file could break. Runs once at load.</summary>
     public void Normalize()
     {
@@ -69,6 +77,10 @@ public sealed class Configuration : IPluginConfiguration
 
             // Only the seven day bits mean anything.
             venue.Days &= Weekdays.All;
+
+            venue.Tags ??= string.Empty;
+            if (!Enum.IsDefined(venue.Kind)) venue.Kind = PropertyKind.House;
+            if (venue.Unit is < 0 or > Address.MaxUnit) venue.Unit = 0;
         }
 
         Venues = Venues.Where(v => v is not null).ToList();
@@ -80,6 +92,9 @@ public sealed class Configuration : IPluginConfiguration
 
         BoardZone ??= string.Empty;
         NewVenueZone ??= string.Empty;
+
+        AlertMinutes = AlertPlanner.ClampLead(AlertMinutes);
+        if (!Enum.IsDefined(AlertChannel)) AlertChannel = AlertChannel.Toast;
     }
 
     public Venue? Selected => Venues.FirstOrDefault(v => v.Id == SelectedId);

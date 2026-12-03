@@ -44,7 +44,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |
-| VenueLedger | Every venue you know, on one clock. |
+| VenueLedger | Every venue you know, on one clock. Favourites can alert you a set number of minutes before they open (off until you turn it on; a toast and/or a line in your own chat, nothing is sent). Pick a venue's world from the game's public worlds, with a warning when it is on another data centre than yours. Import this app's own Export text, or listing lines like `Fri 9pm-1am EST`, through a preview that adds nothing and overwrites nothing until you tick it; zones that read more than one way (CST, MST, IST, BST, GMT, AEST) are refused, not guessed. Filter by open now, tonight, favourites or tag; undo the last delete. Apartments and FC rooms are kept in the address and the export, but apartments get no Lifestream command, because Lifestream's help documents only district, ward and plot. |
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.

@@ -1,13 +1,16 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
+using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Lumina.Excel.Sheets;
 
 namespace KosHome.Apps.VenueLedger;
 
@@ -19,6 +22,10 @@ public sealed class Plugin : IKosApp
     [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
+    [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static INotificationManager NotificationManager { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
 
     private const string CommandName = "/venue";
 
@@ -32,15 +39,22 @@ public sealed class Plugin : IKosApp
     /// </summary>
     private string? pendingCopy;
 
+    /// <summary>Favourite "opens soon" alerts: checked at most once a second, and only while alerts are on.</summary>
+    private readonly AlertPlanner alertPlanner = new();
+
+    /// <summary>The World sheet, read once on first use.</summary>
+    private WorldBook? worldBook;
+
     public Plugin()
     {
         configuration = AppConfig.Load<Configuration>(PluginInterface, "VenueLedger");
         configuration.Normalize();
 
-        mainWindow = new MainWindow(configuration, SaveConfig, QueueCopy, ExportToFile);
+        mainWindow = new MainWindow(configuration, SaveConfig, QueueCopy, ExportToFile, Worlds, CurrentWorldName);
         windowSystem.AddWindow(mainWindow);
 
         PluginInterface.UiBuilder.Draw += OnDraw;
+        Framework.Update += OnFrameworkUpdate;
 
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
@@ -58,6 +72,7 @@ public sealed class Plugin : IKosApp
 
         CommandManager.RemoveHandler(CommandName);
 
+        Framework.Update -= OnFrameworkUpdate;
         PluginInterface.UiBuilder.Draw -= OnDraw;
 
         windowSystem.RemoveAllWindows();
@@ -78,6 +93,82 @@ public sealed class Plugin : IKosApp
         {
             Log.Error(ex, "[VenueLedger] could not write to the clipboard.");
         }
+    }
+
+    /// <summary>
+    /// Per frame this is one bool test while alerts are off, and one second compare while they are on; the venue
+    /// check itself runs once a second. Alerts are shown locally (toast and/or chat echo); nothing is sent.
+    /// </summary>
+    private void OnFrameworkUpdate(IFramework framework)
+    {
+        if (!configuration.AlertsEnabled) return;
+
+        var now = DateTimeOffset.UtcNow;
+        if (!alertPlanner.ShouldCheck(now)) return;
+
+        try
+        {
+            var due = alertPlanner.Check(configuration.Venues, now, configuration.AlertMinutes, configuration.BoardZone,
+                configuration.Use24Hour);
+            foreach (var alert in due) ShowAlert(alert);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "[VenueLedger] the opens-soon check failed.");
+        }
+    }
+
+    private void ShowAlert(VenueAlert alert)
+    {
+        var channel = configuration.AlertChannel;
+        if (channel is AlertChannel.Toast or AlertChannel.Both)
+        {
+            NotificationManager.AddNotification(new Notification
+            {
+                Title = "Venue Ledger",
+                Content = alert.Text,
+                Type = NotificationType.Info,
+                InitialDuration = TimeSpan.FromSeconds(30),
+            });
+        }
+
+        if (channel is AlertChannel.Chat or AlertChannel.Both)
+            ChatGui.Print("[Venue Ledger] " + alert.Text, "VenueLedger");
+    }
+
+    /// <summary>
+    /// Public worlds and their data centre. The data centre is the sheet's <c>Unknown0</c> column, not <c>DataCenter</c>,
+    /// which still lists pre-split data centres; see <see cref="WorldRow"/>.
+    /// </summary>
+    private WorldBook Worlds()
+    {
+        if (worldBook is not null) return worldBook;
+
+        try
+        {
+            var dataCentres = DataManager.GetExcelSheet<WorldDCGroupType>();
+            var rows = DataManager.GetExcelSheet<World>()
+                .Select(w => new WorldRow(w.RowId, w.Name.ExtractText(), w.IsPublic, w.Unknown0,
+                    dataCentres.TryGetRow(w.Unknown0, out var dc) ? dc.Name.ExtractText() : string.Empty))
+                .ToList();
+            worldBook = WorldBook.From(rows);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "[VenueLedger] could not read the World sheet; the world field stays free text.");
+            worldBook = WorldBook.From(Array.Empty<WorldRow>());
+        }
+
+        return worldBook;
+    }
+
+    /// <summary>The world the character stands on now, or null when not logged in.</summary>
+    private static string? CurrentWorldName()
+    {
+        if (!PlayerState.IsLoaded) return null;
+
+        var world = PlayerState.CurrentWorld;
+        return world.IsValid ? world.Value.Name.ExtractText() : null;
     }
 
     private void OnCommand(string command, string args)

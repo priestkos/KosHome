@@ -228,6 +228,37 @@ public static class ZoneBook
         return new DateTimeOffset(local, offset);
     }
 
+    /// <summary>
+    /// The IANA id a label from this table names, or null when it names several (CET, BST, AEST, CST) or none.
+    /// A full IANA id ("Europe/Berlin") resolves to itself. Used to read this app's own export back.
+    /// </summary>
+    public static string? FromLabel(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        label = label.Trim();
+
+        if (label.Contains('/'))
+            return ResolveOrNull(label) is { } named ? IanaId(named) : null;
+
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, abbr) in Abbreviations)
+        {
+            if (string.Equals(abbr, label, StringComparison.OrdinalIgnoreCase)) matches.Add(id);
+        }
+
+        foreach (var (id, abbr) in DaylightAbbreviations)
+        {
+            if (string.Equals(abbr, label, StringComparison.OrdinalIgnoreCase)) matches.Add(id);
+        }
+
+        return matches.Count == 1 ? matches.First() : null;
+    }
+
+    /// <summary>True when <see cref="Label"/> at <paramref name="at"/> reads back to this very zone.</summary>
+    public static bool LabelRoundTrips(TimeZoneInfo zone, DateTimeOffset at) =>
+        FromLabel(Label(zone, at)) is { } id && ResolveOrNull(id) is { } back &&
+        string.Equals(IanaId(back), IanaId(zone), StringComparison.OrdinalIgnoreCase);
+
     public static bool SameZone(TimeZoneInfo a, TimeZoneInfo b) =>
         string.Equals(a.Id, b.Id, StringComparison.OrdinalIgnoreCase);
 
@@ -911,6 +942,10 @@ public static class Exporter
             if (!string.IsNullOrWhiteSpace(venue.Location))
                 sb.Append("   Location  ").AppendLine(venue.Location.Trim());
 
+            var address = Address.Describe(venue);
+            if (address.Length > 0)
+                sb.Append("   Address   ").AppendLine(address);
+
             if (options.IncludeTravel && row.Travel.Length > 0)
                 sb.Append("   Travel    ").AppendLine(row.Travel);
 
@@ -933,8 +968,16 @@ public static class Exporter
                     .AppendLine();
             }
 
+            var zones = ZoneLine(row);
+            if (zones.Length > 0)
+                sb.Append("   Zone      ").AppendLine(zones);
+
             if (row.DaysText.Length > 0)
                 sb.Append("   Days      ").AppendLine(row.DaysText);
+
+            var tags = TagList.Parse(venue.Tags);
+            if (tags.Count > 0)
+                sb.Append("   Tags      ").AppendLine(TagList.Join(tags));
 
             if (!string.IsNullOrWhiteSpace(venue.Website))
                 sb.Append("   Website   ").AppendLine(venue.Website.Trim());
@@ -950,6 +993,33 @@ public static class Exporter
         }
 
         return sb.ToString().TrimEnd() + Environment.NewLine;
+    }
+
+    /// <summary>
+    /// The zone ids, only where the Hours line's label would not read back to the same zone (CET names six; a zone
+    /// outside the label table shows only its city), or where the hours could not be converted and so carry no label.
+    /// "Europe/Berlin", or "Asia/Tokyo -> Europe/Paris" when the two clocks differ.
+    /// </summary>
+    public static string ZoneLine(VenueRow row)
+    {
+        var venue = row.Venue;
+        if (!row.Known || row.Status.Session is null)
+        {
+            var open = venue.OpenZone?.Trim() ?? string.Empty;
+            var close = venue.CloseZone?.Trim() ?? string.Empty;
+            if (open.Length == 0 && close.Length == 0) return string.Empty;
+            return string.Equals(open, close, StringComparison.OrdinalIgnoreCase) ? open : open + " -> " + close;
+        }
+
+        var openZone = ZoneBook.Resolve(venue.OpenZone);
+        var closeZone = ZoneBook.Resolve(venue.CloseZone);
+        var session = row.Status.Session;
+        if (ZoneBook.LabelRoundTrips(openZone, session.Opens) && ZoneBook.LabelRoundTrips(closeZone, session.Closes))
+            return string.Empty;
+
+        return ZoneBook.SameZone(openZone, closeZone)
+            ? ZoneBook.IanaId(openZone)
+            : ZoneBook.IanaId(openZone) + " -> " + ZoneBook.IanaId(closeZone);
     }
 
     /// <summary>A note on one line: every break (CRLF, LF or a lone CR) reads " / ", blank lines dropped.</summary>

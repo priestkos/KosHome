@@ -11,7 +11,7 @@ namespace KosHome.Apps.VenueLedger.LogicTests;
 ///   dotnet run --project tools/LogicTests -c Release
 /// Exits non-zero if any check fails.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int checks;
     private static int failures;
@@ -48,6 +48,14 @@ internal static class Program
         ClockWords();
         AddressRepair();
         NoteBreaks();
+        FeatureDefaults();
+        Alerts();
+        Worlds();
+        Addresses();
+        TagsAndFilters();
+        UndoDelete();
+        ImportExport();
+        ImportListings();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0

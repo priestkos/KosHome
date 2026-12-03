@@ -30,6 +30,8 @@ public sealed class MainWindow : Window, IDisposable
     private readonly Action save;
     private readonly Action<string> copy;
     private readonly Func<string, string?> export;
+    private readonly Func<WorldBook> worlds;
+    private readonly Func<string?> currentWorld;
 
     private static List<TimeZoneInfo>? allZones;
 
@@ -50,13 +52,39 @@ public sealed class MainWindow : Window, IDisposable
 
     private bool selectSettings;
 
-    public MainWindow(Configuration config, Action save, Action<string> copy, Func<string, string?> export)
+    // ---- list filter, shared by the ledger list and the board (this session only)
+    private ShowFilter show = ShowFilter.All;
+    private ListSort sort = ListSort.Ledger;
+    private string tagFilter = string.Empty;
+    private readonly FilterCache ledgerRows = new();
+    private IReadOnlyList<string> allTags = Array.Empty<string>();
+    private int allTagsVersion = -1;
+    private readonly FilterCache boardRows = new();
+
+    /// <summary>The last deleted venue, restorable until the next delete or the plugin unloads.</summary>
+    private readonly DeleteUndo undo = new();
+
+    private string worldFilter = string.Empty;
+
+    // ---- import tab
+    private string importText = string.Empty;
+    private ImportPreview? importPreview;
+
+    private static readonly string[] ShowNames = { "All venues", "Open now", "Tonight", "Favourites" };
+    private static readonly string[] SortNames = { "Ledger order", "Name", "Opens next" };
+    private static readonly string[] KindNames = { "House", "Apartment", "FC room" };
+    private static readonly string[] ChannelNames = { "Toast", "Chat echo", "Toast + chat echo" };
+
+    public MainWindow(Configuration config, Action save, Action<string> copy, Func<string, string?> export,
+        Func<WorldBook> worlds, Func<string?> currentWorld)
         : base("Venue Ledger" + WindowId)
     {
         this.config = config;
         this.save = save;
         this.copy = copy;
         this.export = export;
+        this.worlds = worlds;
+        this.currentWorld = currentWorld;
 
         Flags = ImGuiWindowFlags.NoCollapse;
         Size = new Vector2(940, 660) * ImGuiHelpers.GlobalScale;
@@ -117,6 +145,12 @@ public sealed class MainWindow : Window, IDisposable
             if (ImGui.BeginTabItem("Export"))
             {
                 DrawExport();
+                ImGui.EndTabItem();
+            }
+
+            if (ImGui.BeginTabItem("Import"))
+            {
+                DrawImport(now);
                 ImGui.EndTabItem();
             }
 
@@ -188,28 +222,22 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.SetNextItemWidth(-1);
-        ImGui.InputTextWithHint("##filter", "filter", ref filter, 40);
+        ImGui.InputTextWithHint("##filter", "filter (name, location, tag)", ref filter, 40);
+        DrawFilterBar(true);
 
         var shown = 0;
 
         // The board already holds every venue's status this frame, in ledger order.
-        foreach (var row in board.Rows)
+        foreach (var row in ledgerRows.Get(board, board.Rows, show, tagFilter, filter, sort, editVersion))
         {
             var venue = row.Venue;
-            if (filter.Length > 0 &&
-                venue.DisplayName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0 &&
-                venue.Location.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0)
-            {
-                continue;
-            }
-
             shown++;
 
             var status = row.Status;
             var selected = config.SelectedId == venue.Id;
 
-            if (ImGui.Selectable(venue.DisplayName + "##" + venue.Id, selected, ImGuiSelectableFlags.None,
-                    new Vector2(0, 0)))
+            if (ImGui.Selectable((venue.Favourite ? "* " : string.Empty) + venue.DisplayName + "##" + venue.Id, selected,
+                    ImGuiSelectableFlags.None, new Vector2(0, 0)))
             {
                 config.SelectedId = venue.Id;
                 confirmDelete = false;
@@ -230,10 +258,146 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.Spacing();
         }
 
-        if (shown == 0 && filter.Length > 0)
+        if (shown == 0)
         {
-            ImGui.TextDisabled("Nothing matches \"" + filter + "\".");
+            ImGui.TextDisabled(filter.Length > 0 ? "Nothing matches \"" + filter + "\"." : "Nothing matches the filter.");
         }
+    }
+
+    /// <summary>Show / tag (and on the ledger, sort) pickers. One state for both lists.</summary>
+    private void DrawFilterBar(bool withSort)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var half = withSort ? (ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) / 2f : 140f * scale;
+
+        var showIndex = (int)show;
+        ImGui.SetNextItemWidth(half);
+        if (ImGui.Combo("##show", ref showIndex, ShowNames)) show = (ShowFilter)showIndex;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Tonight: open now, or opening before 06:00 on the board clock. Favourites: venues marked Favourite.");
+
+        if (withSort)
+        {
+            ImGui.SameLine();
+            var sortIndex = (int)sort;
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.Combo("##sort", ref sortIndex, SortNames)) sort = (ListSort)sortIndex;
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Order of this list. Opens next puts open venues first.");
+        }
+
+        if (allTagsVersion != editVersion)
+        {
+            allTags = ListView.AllTags(config.Venues);
+            allTagsVersion = editVersion;
+        }
+
+        var tags = allTags;
+        if (tags.Count == 0 && tagFilter.Length == 0) return;
+
+        if (withSort)
+        {
+            ImGui.SetNextItemWidth(-1);
+        }
+        else
+        {
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(half);
+        }
+
+        if (ImGui.BeginCombo("##tag", tagFilter.Length == 0 ? "any tag" : "tag: " + tagFilter))
+        {
+            if (ImGui.Selectable("any tag", tagFilter.Length == 0)) tagFilter = string.Empty;
+            foreach (var tag in tags)
+            {
+                if (ImGui.Selectable(tag + "##tag_" + tag, string.Equals(tag, tagFilter, StringComparison.OrdinalIgnoreCase)))
+                    tagFilter = tag;
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Show only venues with this tag.");
+    }
+
+    /// <summary>The rows a filter keeps, worked out again only when the board (once a second) or the filter changes.</summary>
+    private sealed class FilterCache
+    {
+        private BoardView? board;
+        private (ShowFilter, string, string, ListSort, int) key;
+        private List<VenueRow> rows = new();
+
+        public List<VenueRow> Get(BoardView current, IReadOnlyList<VenueRow> source, ShowFilter show, string tag, string text,
+            ListSort sort, int version)
+        {
+            var wanted = (show, tag, text, sort, version);
+            if (ReferenceEquals(current, board) && wanted == key) return rows;
+
+            rows = ListView.Apply(source, show, tag, text, sort, current.Now, current.BoardZone);
+            board = current;
+            key = wanted;
+            return rows;
+        }
+    }
+
+    /// <summary>
+    /// World picker over the game's public worlds, grouped by data centre. Text that is not a world (older entries,
+    /// or a world the sheet does not list) is kept and shown as typed; the filter box can also set free text.
+    /// </summary>
+    private void DrawWorldCombo(Venue venue, float width)
+    {
+        var book = worlds();
+        var known = book.Find(venue.World);
+        var preview = string.IsNullOrWhiteSpace(venue.World)
+            ? "world"
+            : known?.Label ?? venue.World.Trim() + " (typed)";
+
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.BeginCombo("##world", preview, ImGuiComboFlags.HeightLarge))
+        {
+            ImGui.SetNextItemWidth(-1);
+            ImGui.InputTextWithHint("##worldfilter", "filter, or type a world", ref worldFilter, 32);
+
+            if (ImGui.Selectable("(none)##noworld", string.IsNullOrWhiteSpace(venue.World))) SetWorld(venue, string.Empty);
+
+            var typed = worldFilter.Trim();
+            if (typed.Length > 0 && book.Find(typed) is null && ImGui.Selectable("Use \"" + typed + "\" as typed##typedworld"))
+                SetWorld(venue, typed);
+
+            var dataCentre = string.Empty;
+            foreach (var world in book.Worlds)
+            {
+                if (typed.Length > 0 && !world.Name.Contains(typed, StringComparison.OrdinalIgnoreCase) &&
+                    !world.DataCentre.Contains(typed, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (world.DataCentre != dataCentre)
+                {
+                    dataCentre = world.DataCentre;
+                    ImGui.TextDisabled(dataCentre);
+                }
+
+                if (ImGui.Selectable("  " + world.Name + "##w" + world.Id.ToString(CultureInfo.InvariantCulture), ReferenceEquals(world, known)))
+                    SetWorld(venue, world.Name);
+            }
+
+            ImGui.EndCombo();
+        }
+        else if (worldFilter.Length > 0)
+        {
+            worldFilter = string.Empty;
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("The venue's world, from the game's list of public worlds (data centre in brackets).");
+    }
+
+    private void SetWorld(Venue venue, string world)
+    {
+        venue.World = world;
+        worldFilter = string.Empty;
+        Save();
     }
 
     private void DrawEditor(BoardView board)
@@ -262,7 +426,7 @@ public sealed class MainWindow : Window, IDisposable
         // ---- name
         FieldRow("Name", () =>
         {
-            ImGui.SetNextItemWidth(-1);
+            ImGui.SetNextItemWidth(-110f * ImGuiHelpers.GlobalScale);
             var name = venue.Name;
             if (ImGui.InputText("##name", ref name, NameMax))
             {
@@ -271,6 +435,31 @@ public sealed class MainWindow : Window, IDisposable
             }
 
             CommitEdit();
+
+            ImGui.SameLine();
+            var favourite = venue.Favourite;
+            if (ImGui.Checkbox("Favourite", ref favourite))
+            {
+                venue.Favourite = favourite;
+                Save();
+            }
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Marks the venue with * and lets it raise an opens-soon alert (turn alerts on in Settings).");
+        });
+
+        FieldRow("Tags", () =>
+        {
+            ImGui.SetNextItemWidth(-1);
+            var tags = venue.Tags;
+            if (ImGui.InputTextWithHint("##tags", "club, café, bathhouse", ref tags, UrlMax))
+            {
+                venue.Tags = tags;
+                MarkDirty();
+            }
+
+            CommitEdit();
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Free-form tags, separated by commas. Filter by them above the list.");
         });
 
         // ---- location + travel command
@@ -293,15 +482,7 @@ public sealed class MainWindow : Window, IDisposable
         {
             var scale = ImGuiHelpers.GlobalScale;
 
-            ImGui.SetNextItemWidth(110f * scale);
-            var world = venue.World;
-            if (ImGui.InputTextWithHint("##world", "world", ref world, 32))
-            {
-                venue.World = world;
-                MarkDirty();
-            }
-
-            CommitEdit();
+            DrawWorldCombo(venue, 150f * scale);
             ImGui.SameLine();
 
             ImGui.SetNextItemWidth(140f * scale);
@@ -338,19 +519,66 @@ public sealed class MainWindow : Window, IDisposable
             CommitEdit();
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Ward 1-30. 0 means unknown.");
 
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(64f * scale);
-            var plot = venue.Plot;
-            if (ImGui.InputInt("##plot", ref plot, 1, 5))
+            if (venue.Kind != PropertyKind.Apartment)
             {
-                venue.Plot = Math.Clamp(plot, 0, Districts.MaxPlot);
-                MarkDirty();
+                ImGui.SameLine();
+                ImGui.SetNextItemWidth(64f * scale);
+                var plot = venue.Plot;
+                if (ImGui.InputInt("##plot", ref plot, 1, 5))
+                {
+                    venue.Plot = Math.Clamp(plot, 0, Districts.MaxPlot);
+                    MarkDirty();
+                }
+
+                CommitEdit();
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Plot 1-60. 0 means unknown.");
             }
 
-            CommitEdit();
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Plot 1-60. 0 means unknown.");
+            var kind = (int)venue.Kind;
+            ImGui.SetNextItemWidth(110f * scale);
+            if (ImGui.Combo("##kind", ref kind, KindNames))
+            {
+                venue.Kind = (PropertyKind)kind;
+                Save();
+            }
 
-            ImGui.TextDisabled("District, ward and plot are optional - they are only used to build the travel command.");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("A house plot, an apartment, or an FC room inside a house.");
+
+            if (venue.Kind != PropertyKind.House)
+            {
+                ImGui.SameLine();
+                ImGui.SetNextItemWidth(90f * scale);
+                var unit = venue.Unit;
+                if (ImGui.InputInt("##unit", ref unit, 1, 10))
+                {
+                    venue.Unit = Math.Clamp(unit, 0, Address.MaxUnit);
+                    MarkDirty();
+                }
+
+                CommitEdit();
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(venue.Kind == PropertyKind.Apartment ? "Apartment number. 0 means unknown." : "FC room number. 0 means unknown.");
+            }
+
+            if (venue.Kind == PropertyKind.Apartment)
+            {
+                ImGui.SameLine();
+                var subdivision = venue.Subdivision;
+                if (ImGui.Checkbox("Subdivision", ref subdivision))
+                {
+                    venue.Subdivision = subdivision;
+                    Save();
+                }
+
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("The apartment building in the ward's subdivision.");
+            }
+
+            ImGui.TextDisabled(venue.Kind == PropertyKind.Apartment
+                ? "Apartments get no travel command: Lifestream's help documents only district, ward and plot."
+                : "The address is optional - district, ward and plot build the travel command.");
+
+            var warning = worlds().DataCentreWarning(venue.World, currentWorld());
+            if (warning is not null) ImGui.TextUnformatted(warning);
         });
 
         // ---- website
@@ -608,6 +836,13 @@ public sealed class MainWindow : Window, IDisposable
                 ? "Copies the location text. Add district, ward and plot for a /li command."
                 : "Paste into chat: Lifestream teleports there.");
         }
+
+        if (command is not null && venue.Kind == PropertyKind.FcRoom)
+        {
+            ImGui.TextDisabled("The command goes to the house; the FC room" +
+                               (venue.Unit > 0 ? " (" + venue.Unit.ToString(CultureInfo.InvariantCulture) + ")" : string.Empty) +
+                               " is inside.");
+        }
     }
 
     private void FieldRow(string label, Action body)
@@ -642,11 +877,21 @@ public sealed class MainWindow : Window, IDisposable
 
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Show every time on this board as 24-hour or 12-hour.");
 
+        ImGui.SameLine();
+        DrawFilterBar(false);
+
         ImGui.TextDisabled("Every venue's hours projected onto " + board.BoardZoneText + ". The line marks now.");
 
         if (board.Rows.Count == 0)
         {
             ImGui.TextDisabled("Nothing to show yet - add a venue in the Ledger tab.");
+            return;
+        }
+
+        var shownRows = boardRows.Get(board, boardCache.Sorted(), show, tagFilter, string.Empty, ListSort.Ledger, editVersion);
+        if (shownRows.Count == 0)
+        {
+            ImGui.TextDisabled("No venue matches the filter.");
             return;
         }
 
@@ -664,13 +909,13 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.TableSetupColumn("Today", ImGuiTableColumnFlags.WidthFixed, 170f * scale);
         ImGui.TableHeadersRow();
 
-        foreach (var row in boardCache.Sorted())
+        foreach (var row in shownRows)
         {
             ImGui.TableNextRow();
             ImGui.PushID(row.Venue.Id);
 
             ImGui.TableSetColumnIndex(0);
-            ImGui.TextUnformatted(row.Venue.DisplayName);
+            ImGui.TextUnformatted((row.Venue.Favourite ? "* " : string.Empty) + row.Venue.DisplayName);
             if ((row.Venue.Days & Weekdays.All) != Weekdays.All) ImGui.TextDisabled(row.DaysText);
 
             ImGui.TableSetColumnIndex(1);
@@ -857,6 +1102,151 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGui.Spacing();
         ImGui.TextDisabled("Board clock now: " + board.BoardZoneText);
+
+        Section("Opens-soon alerts");
+
+        var alerts = config.AlertsEnabled;
+        if (ImGui.Checkbox("Alert before a favourite opens", ref alerts))
+        {
+            config.AlertsEnabled = alerts;
+            Save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Once per session, shown only to you (nothing is sent). Mark venues with Favourite in the Ledger.");
+
+        using (ImRaii.Disabled(!config.AlertsEnabled))
+        {
+            ImGui.SetNextItemWidth(110f * ImGuiHelpers.GlobalScale);
+            var minutes = config.AlertMinutes;
+            if (ImGui.InputInt("minutes before##alertminutes", ref minutes, 1, 5))
+            {
+                config.AlertMinutes = AlertPlanner.ClampLead(minutes);
+                MarkDirty();
+            }
+
+            CommitEdit();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("How long before opening the alert fires (1-" +
+                                 AlertPlanner.MaxLeadMinutes.ToString(CultureInfo.InvariantCulture) + ").");
+
+            ImGui.SetNextItemWidth(180f * ImGuiHelpers.GlobalScale);
+            var channel = (int)config.AlertChannel;
+            if (ImGui.Combo("shown as##alertchannel", ref channel, ChannelNames))
+            {
+                config.AlertChannel = (AlertChannel)channel;
+                Save();
+            }
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("A Dalamud toast, a line in your own chat log (not sent to anyone), or both.");
+        }
+    }
+
+    // ------------------------------------------------------------------ import
+
+    private void DrawImport(DateTimeOffset now)
+    {
+        Section("Import");
+        ImGui.TextDisabled("Paste text from this app's Export, or listing lines like \"Club Nebula - Fri 9pm-1am ET\". " +
+                           "Nothing changes until you press Apply.");
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var avail = ImGui.GetContentRegionAvail();
+        var boxHeight = importPreview is null ? MathF.Max(120f, avail.Y - 80f * scale) : 110f * scale;
+
+        if (ImGui.InputTextMultiline("##importtext", ref importText, 65536, new Vector2(-1, boxHeight)))
+            importPreview = null;
+
+        if (ImGui.Button("Preview", new Vector2(100f * scale, 0)))
+            importPreview = Importer.Preview(importText, config.Venues, now);
+
+        ImGui.SameLine();
+        if (ImGui.Button("Clear", new Vector2(80f * scale, 0)))
+        {
+            importText = string.Empty;
+            importPreview = null;
+        }
+
+        var preview = importPreview;
+        if (preview is null) return;
+
+        ImGui.SameLine();
+        ImGui.TextDisabled((preview.Format == ImportFormat.Export ? "Venue Ledger export: " : "Listing lines: ") +
+                           preview.Count(ImportKind.New).ToString(CultureInfo.InvariantCulture) + " new, " +
+                           preview.Count(ImportKind.Changed).ToString(CultureInfo.InvariantCulture) + " changed, " +
+                           preview.Count(ImportKind.Duplicate).ToString(CultureInfo.InvariantCulture) + " already in the ledger, " +
+                           preview.Problems.Count.ToString(CultureInfo.InvariantCulture) + " refused.");
+
+        var listHeight = MathF.Max(80f, ImGui.GetContentRegionAvail().Y - 40f * scale);
+        using (var list = ImRaii.Child("##importpreview", new Vector2(0, listHeight), true))
+        {
+            if (list.Success)
+            {
+                for (var i = 0; i < preview.Items.Count; i++)
+                {
+                    var item = preview.Items[i];
+                    ImGui.PushID(i);
+
+                    if (item.Kind == ImportKind.Duplicate)
+                    {
+                        ImGui.TextDisabled("already in the ledger - " + item.Venue.DisplayName);
+                    }
+                    else
+                    {
+                        var selected = item.Selected;
+                        var label = (item.Kind == ImportKind.New ? "add - " : "overwrite - ") + item.Venue.DisplayName;
+                        if (ImGui.Checkbox(label, ref selected)) item.Selected = selected;
+
+                        if (ImGui.IsItemHovered())
+                        {
+                            ImGui.SetTooltip(item.Kind == ImportKind.New
+                                ? "Adds this venue."
+                                : "Replaces only the listed fields of your existing venue; everything else stays.");
+                        }
+
+                        if (item.Kind == ImportKind.Changed)
+                        {
+                            ImGui.SameLine();
+                            ImGui.TextDisabled("changes: " + string.Join(", ", item.Changes));
+                        }
+                    }
+
+                    ImGui.Indent(24f * scale);
+                    ImGui.TextDisabled(ImportSummary(item.Venue));
+                    if (item.Note.Length > 0) ImGui.TextDisabled(item.Note);
+                    ImGui.Unindent(24f * scale);
+
+                    ImGui.PopID();
+                }
+
+                if (preview.Problems.Count > 0)
+                {
+                    ImGui.Spacing();
+                    ImGui.TextUnformatted("Refused (nothing was guessed):");
+                    foreach (var problem in preview.Problems) ImGui.TextWrapped(problem);
+                }
+            }
+        }
+
+        var ticked = preview.Items.Count(i => i.Selected && i.Kind != ImportKind.Duplicate);
+        using (ImRaii.Disabled(ticked == 0))
+        {
+            if (ImGui.Button("Apply " + ticked.ToString(CultureInfo.InvariantCulture) + " ticked", new Vector2(140f * scale, 0)))
+            {
+                var applied = Importer.Apply(preview, config);
+                Save();
+                importPreview = Importer.Preview(importText, config.Venues, now);
+                Flash("Imported " + applied.ToString(CultureInfo.InvariantCulture) + (applied == 1 ? " venue." : " venues."));
+            }
+        }
+    }
+
+    private static string ImportSummary(Venue venue)
+    {
+        var hours = venue.OpenTime + "-" + venue.CloseTime + " " +
+                    (venue.OpenZone == venue.CloseZone ? venue.OpenZone : venue.OpenZone + " -> " + venue.CloseZone);
+        return hours + " | " + Weekdays.Describe(venue.Days);
     }
 
     // ------------------------------------------------------------------ footer
@@ -900,7 +1290,7 @@ public sealed class MainWindow : Window, IDisposable
             }
             else if (ImGui.Button("Confirm delete", new Vector2(120f * scale, 0)) && venue is not null)
             {
-                config.Remove(venue);
+                undo.Delete(config, venue);
                 confirmDelete = false;
                 Save();
                 Flash("Venue deleted.");
@@ -914,6 +1304,19 @@ public sealed class MainWindow : Window, IDisposable
                     confirmDelete = false;
                 }
             }
+        }
+
+        if (undo.CanUndo && !confirmDelete)
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("Undo delete", new Vector2(110f * scale, 0)))
+            {
+                var restored = undo.Restore(config);
+                Save();
+                if (restored is not null) Flash("Restored " + restored.DisplayName + ".");
+            }
+
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Bring back " + undo.Name + ". Only the last delete, kept until the plugin unloads.");
         }
 
         if (dirty)
