@@ -265,5 +265,36 @@ Target Npc(bool ownMinion = false) => new(false, false, false, false, false, own
     Check(!OffsetRules.TryRelease(tracked, 0x3000, 5, 1f, out _), "release: an untracked object is left alone");
 }
 
+// ---- Second review: NPO-1 replies say when your own plate will not move; NPO-2 unticking a preset needs Ctrl ----
+{
+    var p = new Profile { IncludeSelf = true, Offset = 1.2f };
+    Check(HeightRules.SetHeightReply(p, true, false, 1.2f) == "Your nameplate height set to +1.20 yalms.", "NPO-1 set: plain reply unchanged when it takes effect");
+    Check(HeightRules.SetHeightReply(p, true, false, 0f) == "Your nameplate height reset (0 yalms).", "NPO-1 set: reset reply unchanged");
+
+    var unticked = new Profile { IncludeSelf = false, Offset = 1.2f };
+    var r1 = HeightRules.SetHeightReply(unticked, true, false, 1.2f);
+    Check(r1.Contains("'My character' is unticked") && r1.Contains("does not move"), "NPO-1 set: says 'My character' is unticked, so your plate does not move");
+
+    var mountedOn = new Profile { IncludeSelf = true, Offset = 1.2f, MountedEnabled = true, MountedOffset = 0.5f };
+    var r2 = HeightRules.SetHeightReply(mountedOn, true, true, 1.2f);
+    Check(r2.Contains("mounted height (+0.50 yalms)") && r2.Contains("until you dismount"), "NPO-1 set: mounted with a mounted height says that one is used until you dismount");
+    Check(!HeightRules.SetHeightReply(mountedOn, true, false, 1.2f).Contains("mounted"), "NPO-1 set: not mounted, no mounted note");
+    Check(!HeightRules.SetHeightReply(p, true, true, 1.2f).Contains("mounted"), "NPO-1 set: mounted but no separate mounted height, no mounted note");
+
+    var off = HeightRules.SetHeightReply(unticked, false, false, 1.2f);
+    Check(off.Contains("Nameplate Offset is off") && off.Contains("'My character' is unticked"), "NPO-1 set: off and unticked both said");
+
+    Check(HeightRules.ToggleReply(p, true, false) == "Nameplate Offset on (your height +1.20 yalms).", "NPO-1 toggle: plain on reply unchanged");
+    var t1 = HeightRules.ToggleReply(unticked, true, false);
+    Check(t1.Contains("'My character' is unticked") && !t1.Contains("+1.20"), "NPO-1 toggle: unticked says your plate is not lifted, no height claimed");
+    Check(HeightRules.ToggleReply(mountedOn, true, true).Contains("+0.50"), "NPO-1 toggle: mounted shows the mounted height in use");
+    Check(HeightRules.ToggleReply(p, false, false).StartsWith("Nameplate Offset off;"), "NPO-1 toggle: off reply unchanged");
+
+    Check(HeightRules.PresetClick(hadPreset: false, ctrl: false) == PresetChange.Create, "NPO-2: ticking creates the preset with a plain click");
+    Check(HeightRules.PresetClick(hadPreset: true, ctrl: false) == PresetChange.None, "NPO-2: a plain click does not delete the preset");
+    Check(HeightRules.PresetClick(hadPreset: true, ctrl: true) == PresetChange.Delete, "NPO-2: Ctrl+click unticks and deletes the preset");
+    Check(HeightRules.PresetTooltip(true).Contains("Ctrl+click") && HeightRules.PresetTooltip(true).Contains("deletes"), "NPO-2: tooltip says Ctrl+click unticks and deletes this character's settings");
+}
+
 Console.WriteLine(fail == 0 ? "ALL PASS" : $"{fail} FAILED");
 return fail;

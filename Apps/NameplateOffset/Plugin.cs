@@ -144,27 +144,17 @@ public sealed unsafe class Plugin : IKosApp
                 this.Save(restore: true);
 
                 // Local echo only (IChatGui.Print never leaves the client). Heights are kept while off.
-                this.chatGui.Print(
-                    this.config.Enabled
-                        ? $"Nameplate Offset on (your height {Yalms(this.ActiveProfile.Offset)} yalms)."
-                        : "Nameplate Offset off; every plate is back where the game put it. /npoffset toggle turns it back on.",
-                    "Nameplate Offset");
+                this.chatGui.Print(HeightRules.ToggleReply(this.ActiveProfile, this.config.Enabled, this.condition[ConditionFlag.Mounted]), "Nameplate Offset");
                 return;
 
             case HeightRules.Command.SetHeight:
                 this.ActiveProfile.Offset = value;
                 this.Save(restore: true);
 
-                // The value shown is after clamping.
-                var text = value == 0f
-                               ? "Your nameplate height reset (0 yalms)."
-                               : $"Your nameplate height set to {Yalms(value)} yalms.";
-                if (!this.config.Enabled)
-                {
-                    text += " Nameplate Offset is off: /npoffset toggle turns it on.";
-                }
-
-                this.chatGui.Print(text, "Nameplate Offset");
+                // The value shown is after clamping; the reply says when your own plate will not move.
+                this.chatGui.Print(
+                    HeightRules.SetHeightReply(this.ActiveProfile, this.config.Enabled, this.condition[ConditionFlag.Mounted], value),
+                    "Nameplate Offset");
                 return;
 
             default:
@@ -174,8 +164,6 @@ public sealed unsafe class Plugin : IKosApp
                 return;
         }
     }
-
-    private static string Yalms(float value) => value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
 
     /// <summary>The logged-in character's ContentId, or 0 while logged out / not loaded.</summary>
     private ulong CurrentContentId => this.playerState.IsLoaded ? this.playerState.ContentId : 0;
@@ -462,22 +450,23 @@ public sealed unsafe class Plugin : IKosApp
         {
             if (ImGui.Checkbox("Separate settings for this character", ref hasPreset))
             {
-                if (hasPreset)
+                switch (HeightRules.PresetClick(!hasPreset, ImGui.GetIO().KeyCtrl))
                 {
-                    this.config.Characters[contentId] = this.config.Copy();
+                    case PresetChange.Create:
+                        this.config.Characters[contentId] = this.config.Copy();
+                        restore = true;
+                        break;
+                    case PresetChange.Delete:
+                        this.config.Characters.Remove(contentId);
+                        restore = true;
+                        break;
                 }
-                else
-                {
-                    this.config.Characters.Remove(contentId);
-                }
-
-                restore = true;
             }
         }
 
         Tooltip(contentId == 0
                     ? "Log in to give this character its own settings."
-                    : "This character keeps its own heights and Apply to ticks; untick to go back to the shared settings.");
+                    : HeightRules.PresetTooltip(this.config.Characters.ContainsKey(contentId)));
 
         if (restore)
         {

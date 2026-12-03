@@ -121,3 +121,21 @@ public sealed class SplitCache
         return true;
     }
 }
+
+/// <summary>Which parts of the Write tab's send area are drawn this frame.</summary>
+public readonly record struct SendArea(bool Preview, bool SendButton, bool PostControls, bool DraftExtras);
+
+public static class SendPanel
+{
+    /// <summary>
+    /// What to draw for the visible draft. draftPrefix is null when that draft has no valid prefix (Tell with a bad
+    /// target, Reply with nobody to reply to). The post controls (status, Send next, Send rest, Stop) belong to the
+    /// post being sent, not to the visible draft, so they show whenever a post is busy.
+    /// </summary>
+    public static SendArea Parts(string? draftPrefix, bool busy) =>
+        new(draftPrefix is not null, !busy && draftPrefix is not null, busy, draftPrefix is not null);
+
+    /// <summary>The status line while a post is being checked or sent, naming the prefix the post locked at Send.</summary>
+    public static string BusyStatus(Outbox box, PostTimeline? post) =>
+        box.Active ? $"Sending {box.Next}/{box.Count} \u2192 {post?.Prefix ?? "?"}" : "Checking\u2026";
+}

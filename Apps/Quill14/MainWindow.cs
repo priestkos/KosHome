@@ -169,9 +169,9 @@ public sealed class MainWindow : Window
         DrawEditor(d, prefix);
         DrawSpelling(d);
 
-        if (prefix is null) return;
-        var split = plugin.Split(d.Text, prefix, d.WrapOoc);
-        DrawPreview(split, prefix);
+        // The post controls are drawn even when this draft has no valid prefix: Stop must never hide mid-post.
+        var split = prefix is null ? null : plugin.Split(d.Text, prefix, d.WrapOoc);
+        if (split is not null) DrawPreview(split, prefix!);
         DrawSend(d, split, prefix);
     }
 
@@ -439,12 +439,13 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void DrawSend(Draft d, SplitResult split, string prefix)
+    private void DrawSend(Draft d, SplitResult? split, string? prefix)
     {
         var box = plugin.Outbox;
-        if (plugin.Busy)
+        var parts = SendPanel.Parts(prefix, plugin.Busy);
+        if (parts.PostControls)
         {
-            ImGui.TextUnformatted(box.Active ? $"Sending {box.Next}/{box.Count} → {prefix}" : "Checking…");
+            ImGui.TextUnformatted(SendPanel.BusyStatus(box, plugin.Timeline));
             if (box.WaitingForPress)
             {
                 ImGui.SameLine();
@@ -456,7 +457,7 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
             if (ImGui.Button("Stop")) plugin.Stop();
         }
-        else
+        else if (parts.SendButton && split is not null && prefix is not null)
         {
             var blocked = split.Chunks.Count == 0 || split.Problems.Count > 0 || !plugin.LoggedIn;
             using (ImRaii.Disabled(blocked))
@@ -468,20 +469,24 @@ public sealed class MainWindow : Window
                 ImGui.SetTooltip(plugin.LoggedIn ? "Ctrl+Enter in the text box. Chunks go out in order, spaced; Stop drops the rest." : "Log in to send.");
         }
 
-        ImGui.SameLine();
-        var step = Config.StepMode;
-        if (ImGui.Checkbox("Step mode", ref step)) { Config.StepMode = step; plugin.SaveConfig(); }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Send one chunk per press (Send next, or /quill next from a macro).");
-        ImGui.SameLine();
-        if (ImGui.Button("Save as template"))
+        if (parts.DraftExtras)
         {
-            selected = new Template { Name = TemplateName(d.Text), Body = d.Text };
-            Config.Templates.Add(selected);
-            plugin.SaveConfig();
+            ImGui.SameLine();
+            var step = Config.StepMode;
+            if (ImGui.Checkbox("Step mode", ref step)) { Config.StepMode = step; plugin.SaveConfig(); }
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Send one chunk per press (Send next, or /quill next from a macro).");
+            ImGui.SameLine();
+            if (ImGui.Button("Save as template"))
+            {
+                selected = new Template { Name = TemplateName(d.Text), Body = d.Text };
+                Config.Templates.Add(selected);
+                plugin.SaveConfig();
+            }
         }
 
         DrawTimeline();
         if (plugin.LastError is { } err) ImGui.TextColored(ImGuiColors.DalamudRed, err);
+        if (!parts.DraftExtras) return; // no valid prefix: no quick OOC line or draft buttons for this draft
 
         ImGui.SetNextItemWidth(-90);
         var send = ImGui.InputTextWithHint("##ooc", "Quick OOC line (Enter sends)", ref oocLine, 400, ImGuiInputTextFlags.EnterReturnsTrue);
