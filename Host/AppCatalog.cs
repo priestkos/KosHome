@@ -10,6 +10,8 @@ internal static class AppCatalog
             pi => pi.Create<Apps.Calc14.Calc14Plugin>()),
         new(Apps.CharacterSync.CharacterSyncPlugin.AppId, "Character Sync", "Every character uses your main character's hotbars, macros, keybinds and settings.", "/csync", true,
             pi => pi.Create<Apps.CharacterSync.CharacterSyncPlugin>()),
+        new(Apps.DataCompressor.DataCompressorPlugin.AppId, "DataCompressor", "Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces.", "/dcomp", true,
+            pi => pi.Create<Apps.DataCompressor.DataCompressorPlugin>()),
         new("FrontlineAdvisor", "FrontlineAdvisor", "Who is winning, who to hit, who is about to matter.", "/fla", true,
             pi => pi.Create<Apps.FrontlineAdvisor.Plugin>()),
         new("GateAlert", "Gate Alert", "Yells at you the moment your GATE opens in the Gold Saucer.", "/gatealert, /gatetest", true,
