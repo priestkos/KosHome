@@ -66,7 +66,7 @@ internal sealed class SettingsPage(KosHomePlugin plugin)
         ImGui.TextDisabled(VersionLabel(typeof(KosHomePlugin).Assembly.GetName().Version, KosHomePlugin.PluginInterface.IsDev));
     }
 
-    /// <summary>"KosHome 1.0.0.4". Releases stamp the assembly version at build time; a dev build says so, because its
+    /// <summary>"KosHome 1.0.0.x". Releases stamp the assembly version at build time; a dev build says so, because its
     /// number is the csproj's and not a release's.</summary>
     internal static string VersionLabel(Version? version, bool isDev)
     {

@@ -222,7 +222,7 @@ KosHome Settings is a page of the tablet (the dock's cog, or the cog in `/xlplug
 - **Quick launcher** — a tick per app picks the folded bar's shortcuts (default Calc14, Quill14, Aetherpath,
   WorldClock14).
 - **Reset look** restores those four; shortcuts and switches stay.
-- **About** — the running version, e.g. `KosHome 1.0.0.4`, the same number `/xlplugins` shows. A dev build adds
+- **About** — the running version, e.g. `KosHome 1.0.0.x`, the same number `/xlplugins` shows. A dev build adds
   "(dev build)", because its number comes from the csproj rather than a release.
 
 Switched-off apps and the folded state are saved too. An app's own settings open from its Settings button, its
