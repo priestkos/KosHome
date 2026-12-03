@@ -33,6 +33,15 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Print the converted line to /xllog when /tz is given a time.</summary>
     public bool LogFromCommand { get; set; } = true;
 
+    /// <summary>A bare time that has already passed today means tomorrow. Off by default, so 20:00 stays today's.</summary>
+    public bool NextOccurrence { get; set; }
+
+    /// <summary>Show an Eorzea time (ET) row in the home widget. Off by default.</summary>
+    public bool ShowEorzeaRow { get; set; }
+
+    /// <summary>How typed text is read, from the settings above. A method, so it is not saved into the config file.</summary>
+    public InputOptions Input() => new() { Order = DateOrder, NextOccurrence = NextOccurrence };
+
     public void Save() => AppConfig.Save(Plugin.PluginInterface, "WorldClock14", this);
 
     /// <summary>
@@ -76,6 +85,8 @@ public sealed class Configuration : IPluginConfiguration
         Format.Separator ??= " | ";
         Format.Prefix ??= string.Empty;
         Format.Suffix ??= string.Empty;
+        Format.Copy = FormatOptions.NormalizeCopy(Format.Copy);
+        Format.Discord = FormatOptions.NormalizeDiscord(Format.Discord);
         DateOrder = DateOrders.Normalize(DateOrder);
     }
 }

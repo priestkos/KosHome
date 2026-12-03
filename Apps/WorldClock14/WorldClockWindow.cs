@@ -70,7 +70,7 @@ public sealed class WorldClockWindow : Window, IDisposable
         DrawBaseZoneRow();
 
         ImGui.Spacing();
-        view.Update(DateTimeOffset.UtcNow, liveNow, input, config.BaseZone, config.Zones, config.Format, config.DateOrder);
+        view.Update(DateTimeOffset.UtcNow, liveNow, input, config.BaseZone, config.Zones, config.Format, config.Input());
         DrawResults();
 
         ImGui.Spacing();
@@ -94,7 +94,7 @@ public sealed class WorldClockWindow : Window, IDisposable
     {
         ImGui.Spacing();
         ImGui.SetNextItemWidth(-1);
-        ImGui.InputTextWithHint("##tzinput", "20:00  ·  8pm  ·  Wed 21:00  ·  2026-10-07 20:00", ref input, 64);
+        ImGui.InputTextWithHint("##tzinput", "20:00  ·  8pm JST  ·  Wed 21:00  ·  in 2h  ·  ET 20:00 (Eorzea)", ref input, 64);
     }
 
     private void DrawBaseZoneRow()
@@ -130,6 +130,7 @@ public sealed class WorldClockWindow : Window, IDisposable
 
         ImGui.TableSetColumnIndex(0);
         ImGui.TextUnformatted(row.Label);
+        var hovered = ImGui.IsItemHovered();
 
         ImGui.TableSetColumnIndex(1);
         if (!row.Ok)
@@ -139,13 +140,18 @@ public sealed class WorldClockWindow : Window, IDisposable
         else
         {
             ImGui.TextUnformatted(view.Times[index]);
+            hovered |= ImGui.IsItemHovered();
 
             if (row.DeltaText.Length > 0)
             {
                 ImGui.SameLine();
                 ImGui.TextDisabled(row.DeltaText);
+                hovered |= ImGui.IsItemHovered();
             }
         }
+
+        // A typed time: how far it is from now ("in 2h 15m" / "3h ago"). Live rows are now, so they have none.
+        if (row.Ok && hovered && view.Relative.Length > 0) ImGui.SetTooltip(view.Relative);
 
         ImGui.TableSetColumnIndex(2);
         if (!row.Ok) return;
@@ -197,7 +203,7 @@ public sealed class WorldClockWindow : Window, IDisposable
     /// </summary>
     public void DrawWidget(WidgetFrame frame, Action openConverter)
     {
-        widgetView.Update(DateTimeOffset.UtcNow, true, string.Empty, config.BaseZone, config.Zones, config.Format, config.DateOrder);
+        widgetView.Update(DateTimeOffset.UtcNow, true, string.Empty, config.BaseZone, config.Zones, config.Format, config.Input());
         var rows = widgetView.Rows;
         var s = ImGuiHelpers.GlobalScale;
         var draw = ImGui.GetWindowDrawList();
@@ -309,8 +315,44 @@ public sealed class WorldClockWindow : Window, IDisposable
             y += rowH;
         }
 
+        if (config.ShowEorzeaRow) y = DrawEorzeaRow(frame, draw, new Vector2(origin.X, y), width, rowH, rows.Count > 0, ink);
+
         ImGui.SetCursorScreenPos(new Vector2(origin.X, y));
         ImGui.Dummy(new Vector2(width, 0));
+    }
+
+    /// <summary>The optional ET row under the zones: "Eorzea" on the left, the Eorzea time large on the right, in the
+    /// same layout as a zone row. Display only (no copy). Returns the y below it.</summary>
+    private float DrawEorzeaRow(WidgetFrame frame, ImDrawListPtr draw, Vector2 min, float width, float rowH, bool lineAbove, Vector4 inkColor)
+    {
+        uint Ink(float a) => ImGui.GetColorU32(inkColor with { W = inkColor.W * a }); // GetColorU32 applies the card's fade
+        var s = ImGuiHelpers.GlobalScale;
+        var line = ImGui.GetTextLineHeight();
+        var mid = min.Y + rowH / 2;
+        var max = min + new Vector2(width, rowH);
+        ImGui.SetCursorScreenPos(min);
+        ImGui.Dummy(new Vector2(width, rowH));
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Eorzea time (ET): one Eorzean hour is 175 real seconds.  /tz ET 20:00 finds the next time it comes round.");
+
+        if (lineAbove) draw.AddLine(new Vector2(min.X + 6 * s, min.Y), new Vector2(max.X - 6 * s, min.Y), Ink(0.07f), s);
+
+        var text = widgetView.Eorzea;
+        var space = text.IndexOf(' ');
+        var right = max.X;
+        if (space > 0)
+        {
+            var suffix = text[(space + 1)..];
+            var sw = ImGui.CalcTextSize(suffix).X;
+            draw.AddText(new Vector2(right - sw, mid - line / 2), Ink(0.6f), suffix);
+            right -= sw + 4 * s;
+        }
+
+        var timeLeft = DrawLarge(draw, frame.DisplayFont, space > 0 ? text[..space] : text, line * 1.4f, new Vector2(right, mid), Ink(0.75f));
+        ImGui.PushClipRect(min, new Vector2(MathF.Max(min.X, timeLeft - 4 * s), max.Y), true);
+        draw.AddText(new Vector2(min.X, mid - line / 2), Ink(0.6f), "Eorzea");
+        ImGui.PopClipRect();
+        return min.Y + rowH;
     }
 
     private int copiedRow = -1;

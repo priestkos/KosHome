@@ -47,7 +47,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending; a recent-tells picker, undo, plain quotes and a per-chunk timeline with resend. |
 | VenueLedger | Every venue you know, on one clock. |
-| WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat. |
+| WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat (or as a Discord timestamp); an optional Eorzea time row; zones reorder by drag. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.
 - **Home** has a clock card (local time, Eorzea time, "N of 12 running"), the WorldClock14 widget (click a zone to copy
@@ -194,7 +194,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/ofish` | Ocean Fishing voyage list; `mode boat\|always\|every [minutes]\|off`, `lock`, `unlock`, `short`, `full`, `alarm [on\|off\|test]`, `probe`, `config` |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |
-| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `now`, `config`, `help` |
+| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `8pm JST` / `20:00 ET` reads the time in that zone (a label from your list, or a common name; one that could mean several zones, like `CST`, is refused); `noon`, `midnight`, `in 2h`, `in 1h30m`, `830pm`, `8.30pm`, `20.30`; `ET 20:00` is Eorzea time (the next time it comes round); a setting rolls a time already past today to tomorrow (off by default); `now`, `config`, `help` |
 | `/tzconfig` | WorldClock14 settings |
 
 The cog in `/xlplugins` opens KosHome Settings.

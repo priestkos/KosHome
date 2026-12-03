@@ -208,6 +208,109 @@ public sealed class ParsedTime
 
     /// <summary>True when the user supplied a date, weekday or "tomorrow" - the UI can then echo it back.</summary>
     public bool HadDate { get; init; }
+
+    /// <summary>Set for "in 2h" / "in 45m" / "in 1h30m": the time is this long after now, not a wall clock.</summary>
+    public TimeSpan? FromNow { get; init; }
+}
+
+/// <summary>What a copy puts on the clipboard. ZoneLine is 0, so a config saved before this setting existed (or one
+/// holding an unknown number) keeps copying the zone line.</summary>
+public enum CopyStyle
+{
+    /// <summary>"20:00 IST | 23:30 JST" - the zones in your list.</summary>
+    ZoneLine = 0,
+
+    /// <summary>"&lt;t:1791370800:F&gt;" - one Discord timestamp, which Discord shows in each reader's own time.</summary>
+    Discord = 1,
+}
+
+/// <summary>The Discord timestamp style letter (Discord's Message Formatting docs: t, F, R among others).</summary>
+public enum DiscordStyle
+{
+    /// <summary>F: "Wednesday, 7 October 2026 16:30".</summary>
+    LongDateTime = 0,
+
+    /// <summary>t: "16:30".</summary>
+    ShortTime = 1,
+
+    /// <summary>R: "in 2 hours".</summary>
+    Relative = 2,
+}
+
+/// <summary>How typed text is read. A struct so the window can pass it every frame without allocating.</summary>
+public readonly struct InputOptions
+{
+    /// <summary>How a short date with no year (07/10) is read.</summary>
+    public DateOrder Order { get; init; }
+
+    /// <summary>A bare time that has already passed today means tomorrow. Off by default.</summary>
+    public bool NextOccurrence { get; init; }
+}
+
+public enum InputKind
+{
+    /// <summary>A wall clock in a zone: 20:00, Wed 21:00, 8pm JST.</summary>
+    WallClock,
+
+    /// <summary>"in 2h": a span from now.</summary>
+    FromNow,
+
+    /// <summary>"ET 20:00": the next time the Eorzea clock shows it.</summary>
+    Eorzea,
+}
+
+/// <summary>Everything one conversion produced: the rows, the instant, and how the input was read.</summary>
+public sealed class ConvertResult
+{
+    public List<ConversionRow> Rows { get; init; } = new();
+
+    /// <summary>The real instant the input names.</summary>
+    public DateTimeOffset Instant { get; init; }
+
+    /// <summary>That instant's wall clock in <see cref="ReadIn"/>.</summary>
+    public DateTime WallClock { get; init; }
+
+    public bool HadDate { get; init; }
+    public bool Ambiguous { get; init; }
+
+    /// <summary>The next-occurrence setting moved a time that had already passed today to tomorrow.</summary>
+    public bool Rolled { get; init; }
+
+    /// <summary>The zone the time was read in came from the input ("8pm JST") rather than the base zone.</summary>
+    public bool ZoneFromInput { get; init; }
+
+    /// <summary>The zone the time was read in: the base zone, or the one named after the time.</summary>
+    public TimeZoneEntry ReadIn { get; init; } = TimeZoneEntry.Local("Local");
+
+    public InputKind Kind { get; init; }
+    public TimeSpan FromNow { get; init; }
+    public int EorzeaHour { get; init; }
+    public int EorzeaMinute { get; init; }
+
+    /// <summary>How the input was read, for the /tz echo and the window: "Wed 07 Oct 2026 20:00 in JST",
+    /// "in 2h = Wed 07 Oct 2026 13:30", "Eorzea 20:00 = Thu 03 Dec 2026 21:47", "... (already past today)".</summary>
+    /// <summary>The zone the time was read in, as the echo names it: "JST", or "EST, UTC-05:00" for a fixed offset typed
+    /// after the time.</summary>
+    public string ZoneName => ZoneFromInput && ReadIn.IsFixed
+        ? ReadIn.DisplayLabel + ", UTC" + ZoneResolver.FormatOffset(ZoneResolver.ClampFixedOffset(ReadIn.FixedOffsetMinutes))
+        : ReadIn.DisplayLabel;
+
+    /// <param name="withZone">Name a zone typed after the time (" in JST"); /tz leaves it to its own "(JST)".</param>
+    public string Describe(bool use24Hour, bool withZone = true)
+    {
+        var text = TimeFmt.Echo(WallClock, use24Hour);
+        text = Kind switch
+        {
+            InputKind.FromNow => "in " + RelativeText.Span((long)FromNow.TotalMinutes) + " = " + text,
+            InputKind.Eorzea => "Eorzea " + EorzeaClock.FormatTime(EorzeaHour, EorzeaMinute, use24Hour) + " = " + text,
+            _ => text,
+        };
+
+        if (ZoneFromInput && withZone) text += " in " + ZoneName;
+
+        if (Rolled) text += " (already past today)";
+        return text;
+    }
 }
 
 /// <summary>
@@ -219,8 +322,12 @@ public static class TimeInput
     // [0-9], not \d: \d also matches fullwidth/Arabic-Indic digits, which int.Parse then throws on.
     private static readonly Regex RxIsoDate = new(@"^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})$", RegexOptions.Compiled);
     private static readonly Regex RxShortDate = new(@"^([0-9]{1,2})-([0-9]{1,2})$", RegexOptions.Compiled);
-    private static readonly Regex RxTimeColon = new(@"^([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(am|pm)?$", RegexOptions.Compiled);
-    private static readonly Regex RxHourMeridiem = new(@"^([0-9]{1,2})(am|pm)$", RegexOptions.Compiled);
+    // 20:00, 20.30, 8.30pm; seconds only after a colon.
+    private static readonly Regex RxTimeColon = new(@"^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}))?(am|pm)?$", RegexOptions.Compiled);
+    // 8pm, and 830pm / 1145am packed like the military form.
+    private static readonly Regex RxHourMeridiem = new(@"^([0-9]{1,4})(am|pm)$", RegexOptions.Compiled);
+    // in 2h, in 45m, in 1h30m: hours up to 999, minutes alone up to 9999, minutes after hours up to 59.
+    private static readonly Regex RxDuration = new(@"^(?:([0-9]{1,3})h)?(?:([0-9]{1,4})m)?$", RegexOptions.Compiled);
     private static readonly Regex RxDigits = new(@"^[0-9]{1,4}$", RegexOptions.Compiled);
 
     private static readonly Dictionary<string, DayOfWeek> Weekdays = new(StringComparer.Ordinal)
@@ -250,6 +357,18 @@ public static class TimeInput
         // Only an ISO date/time T between digits; a blanket Replace ate the T in "Tue", "Thu", "Today", "Tomorrow".
         var work = Regex.Replace(raw.Trim(), @"(?<=\d)[Tt](?=\d)", " ").Replace('/', '-');
         var tokens = MergeMeridiem(work.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+
+        if (tokens.Length > 0 && tokens[0].Equals("in", StringComparison.OrdinalIgnoreCase))
+        {
+            if (tokens.Length != 2 || !TryDuration(tokens[1].ToLowerInvariant(), out var span))
+            {
+                error = "\"in\" takes one span and nothing else - e.g. in 2h, in 45m or in 1h30m.";
+                return false;
+            }
+
+            parsed = new ParsedTime { WallClock = today.Date, FromNow = span };
+            return true;
+        }
 
         var dateOrder = DateOrders.Resolve(order, CultureInfo.CurrentCulture);
         DateTime? date = null;
@@ -344,9 +463,69 @@ public static class TimeInput
         return merged.ToArray();
     }
 
+    private static bool TryDuration(string token, out TimeSpan span)
+    {
+        span = default;
+        var m = RxDuration.Match(token);
+        if (!m.Success || (!m.Groups[1].Success && !m.Groups[2].Success)) return false;
+
+        var hours = m.Groups[1].Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+        var minutes = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+        if (m.Groups[1].Success && minutes > 59) return false;
+        span = new TimeSpan(hours, minutes, 0);
+        return true;
+    }
+
+    /// <summary>
+    /// True for a token the time grammar itself uses (a time, a date, a weekday, at/next/in/today, am/pm, a span), so a
+    /// zone label spelled the same way can never swallow it: "8 pm" stays 20:00 even with a zone labelled "pm".
+    /// </summary>
+    public static bool IsTimeWord(string token)
+    {
+        var lower = token.ToLowerInvariant().Replace('/', '-');
+        if (lower is "at" or "next" or "in" or "am" or "pm" or "a.m." or "p.m.") return true;
+        if (Weekdays.ContainsKey(lower)) return true;
+        if (TryTime(lower, out _) || TryDuration(lower, out _)) return true;
+        return TryDate(lower, new DateTime(2000, 1, 1), DateOrder.MonthDay, out _) ||
+               TryDate(lower, new DateTime(2000, 1, 1), DateOrder.DayMonth, out _) ||
+               RxIsoDate.IsMatch(lower) || RxShortDate.IsMatch(lower);
+    }
+
+    /// <summary>"ET 20:00" / "eorzea 8pm": Eorzea input starts with ET or eorzea. A trailing ET ("20:00 ET") is a zone.</summary>
+    public static bool IsEorzeaInput(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var first = raw.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+        return first.Equals("et", StringComparison.OrdinalIgnoreCase) || first.Equals("eorzea", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Reads "ET 20:00": exactly one time after the ET, hours and minutes only (no date, no zone, no span).</summary>
+    public static bool TryParseEorzea(string raw, out int hour, out int minute, out string error)
+    {
+        hour = minute = 0;
+        error = "Eorzea time is ET then a time - e.g. ET 20:00 or ET 8pm. It converts to the next time the Eorzea clock shows it.";
+        var tokens = MergeMeridiem(raw.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+        if (tokens.Length != 2 || !TryTime(tokens[1].ToLowerInvariant(), out var time) || time.Seconds != 0) return false;
+
+        hour = time.Hours;
+        minute = time.Minutes;
+        error = string.Empty;
+        return true;
+    }
+
     private static bool TryTime(string token, out TimeSpan time)
     {
         time = default;
+
+        switch (token)
+        {
+            case "noon":
+                time = new TimeSpan(12, 0, 0);
+                return true;
+            case "midnight": // the start of the day, like 12am
+                time = TimeSpan.Zero;
+                return true;
+        }
 
         var m = RxTimeColon.Match(token);
         if (m.Success)
@@ -363,9 +542,12 @@ public static class TimeInput
         m = RxHourMeridiem.Match(token);
         if (m.Success)
         {
-            var hour = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            if (!ApplyMeridiem(ref hour, m.Groups[2].Value)) return false;
-            time = new TimeSpan(hour, 0, 0);
+            var digits = m.Groups[1].Value;
+            var number = int.Parse(digits, CultureInfo.InvariantCulture);
+            var hour = digits.Length <= 2 ? number : number / 100;
+            var minute = digits.Length <= 2 ? 0 : number % 100;
+            if (minute > 59 || !ApplyMeridiem(ref hour, m.Groups[2].Value)) return false;
+            time = new TimeSpan(hour, minute, 0);
             return true;
         }
 
@@ -526,6 +708,19 @@ public sealed class FormatOptions
     public string Prefix { get; set; } = string.Empty;
 
     public string Suffix { get; set; } = string.Empty;
+
+    /// <summary>Copy the zone line (default) or one Discord timestamp.</summary>
+    public CopyStyle Copy { get; set; } = CopyStyle.ZoneLine;
+
+    /// <summary>Which Discord timestamp style a Discord copy uses.</summary>
+    public DiscordStyle Discord { get; set; } = DiscordStyle.LongDateTime;
+
+    /// <summary>A number this build does not know reads as the zone line.</summary>
+    public static CopyStyle NormalizeCopy(CopyStyle style) => style == CopyStyle.Discord ? style : CopyStyle.ZoneLine;
+
+    /// <summary>A number this build does not know reads as full date and time.</summary>
+    public static DiscordStyle NormalizeDiscord(DiscordStyle style) =>
+        style is DiscordStyle.ShortTime or DiscordStyle.Relative ? style : DiscordStyle.LongDateTime;
 }
 
 /// <summary>One zone's line in the result. Error is set instead of throwing when a zone id is bad.</summary>
@@ -657,21 +852,101 @@ public static class Converter
         return rows;
     }
 
-    /// <summary>Builds the rows for the given time text, or returns the parse error.</summary>
+    /// <summary>
+    /// Reads typed text and converts it across the zones: "ET 20:00" (next Eorzea occurrence), "in 2h" (from now), or a
+    /// wall clock read in the zone named after it ("8pm JST") or else the base zone, rolled to tomorrow when the
+    /// next-occurrence setting is on and a bare time has already passed. Refuses with a message rather than guessing.
+    /// </summary>
+    public static bool TryConvert(string? input, DateTimeOffset now, TimeZoneEntry baseEntry, IReadOnlyList<TimeZoneEntry> zones,
+        InputOptions options, out ConvertResult result, out string error)
+    {
+        result = new ConvertResult { ReadIn = baseEntry };
+        input ??= string.Empty;
+        var baseZone = ZoneResolver.ResolveBaseOrLocal(baseEntry);
+
+        if (TimeInput.IsEorzeaInput(input))
+        {
+            if (!TimeInput.TryParseEorzea(input, out var hour, out var minute, out error)) return false;
+            var next = EorzeaClock.NextOccurrence(hour, minute, now);
+            result = new ConvertResult
+            {
+                Rows = Convert(next, baseZone, zones),
+                Instant = next,
+                WallClock = TimeZoneInfo.ConvertTime(next, baseZone).DateTime,
+                ReadIn = baseEntry,
+                Kind = InputKind.Eorzea,
+                EorzeaHour = hour,
+                EorzeaMinute = minute,
+            };
+            return true;
+        }
+
+        if (!ZoneLabels.TrySplit(input, zones, out var rest, out var named, out error)) return false;
+        var readIn = named ?? baseEntry;
+        var zone = named is null ? baseZone : ZoneResolver.Resolve(named);
+        if (zone is null)
+        {
+            error = $"unknown zone \"{readIn.Id}\"";
+            return false;
+        }
+
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        if (!TimeInput.TryParse(rest, today, options.Order, out var parsed, out error)) return false;
+
+        if (parsed.FromNow is { } span)
+        {
+            var later = now + span;
+            result = new ConvertResult
+            {
+                Rows = Convert(later, zone, zones),
+                Instant = later,
+                WallClock = TimeZoneInfo.ConvertTime(later, zone).DateTime,
+                ReadIn = readIn,
+                ZoneFromInput = named is not null,
+                Kind = InputKind.FromNow,
+                FromNow = span,
+            };
+            return true;
+        }
+
+        var wallClock = parsed.WallClock;
+        if (!TryResolveInstant(wallClock, zone, out var instant, out var ambiguous, out error)) return false;
+
+        // A bare time (no date, weekday or "today") that has already passed means the same time tomorrow - opt-in.
+        var rolled = false;
+        if (options.NextOccurrence && !parsed.HadDate && instant < now)
+        {
+            wallClock = wallClock.AddDays(1);
+            if (!TryResolveInstant(wallClock, zone, out instant, out ambiguous, out error)) return false;
+            rolled = true;
+        }
+
+        result = new ConvertResult
+        {
+            Rows = Convert(instant, zone, zones),
+            Instant = instant,
+            WallClock = wallClock,
+            HadDate = parsed.HadDate,
+            Ambiguous = ambiguous,
+            Rolled = rolled,
+            ReadIn = readIn,
+            ZoneFromInput = named is not null,
+            Kind = InputKind.WallClock,
+        };
+        return true;
+    }
+
+    /// <summary>Builds the rows for the given time text, or returns the parse error. The older entry point: same
+    /// reading as <see cref="TryConvert"/> with next occurrence off.</summary>
     public static bool TryBuildRows(string input, DateTimeOffset now, TimeZoneEntry baseEntry, IEnumerable<TimeZoneEntry> zones,
         DateOrder order, out List<ConversionRow> rows, out ParsedTime parsed, out bool ambiguous, out string error)
     {
-        rows = new List<ConversionRow>();
-        parsed = new ParsedTime();
-        ambiguous = false;
-        var baseZone = ZoneResolver.ResolveBaseOrLocal(baseEntry);
-        var today = TimeZoneInfo.ConvertTime(now, baseZone).Date;
-
-        if (!TimeInput.TryParse(input, today, order, out parsed, out error)) return false;
-        if (!TryResolveInstant(parsed.WallClock, baseZone, out var instant, out ambiguous, out error)) return false;
-
-        rows = Convert(instant, baseZone, zones);
-        return true;
+        var list = zones as IReadOnlyList<TimeZoneEntry> ?? zones.ToList();
+        var ok = TryConvert(input, now, baseEntry, list, new InputOptions { Order = order }, out var result, out error);
+        rows = ok ? result.Rows : new List<ConversionRow>();
+        parsed = new ParsedTime { WallClock = result.WallClock, HadDate = result.HadDate };
+        ambiguous = ok && result.Ambiguous;
+        return ok;
     }
 
     /// <summary>
@@ -690,6 +965,7 @@ public static class ChatFormatter
     public static string RowText(ConversionRow row, FormatOptions options)
     {
         if (!row.Ok) return $"{row.Label} ?";
+        if (FormatOptions.NormalizeCopy(options.Copy) == CopyStyle.Discord) return DiscordTimestamp(row.Local, options.Discord);
 
         var sb = new StringBuilder();
         sb.Append(row.Time(options)).Append(' ').Append(row.Label);
@@ -704,9 +980,39 @@ public static class ChatFormatter
         return sb.ToString();
     }
 
+    /// <summary>"&lt;t:UNIX:F&gt;": Discord's timestamp markup, whole Unix seconds (Discord's Message Formatting docs).</summary>
+    public static string DiscordTimestamp(DateTimeOffset instant, DiscordStyle style) =>
+        "<t:" + instant.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + ":" + DiscordLetter(style) + ">";
+
+    private static char DiscordLetter(DiscordStyle style) => FormatOptions.NormalizeDiscord(style) switch
+    {
+        DiscordStyle.ShortTime => 't',
+        DiscordStyle.Relative => 'R',
+        _ => 'F',
+    };
+
+    /// <summary>The settings picker's name for a style.</summary>
+    public static string DiscordStyleName(DiscordStyle style) => FormatOptions.NormalizeDiscord(style) switch
+    {
+        DiscordStyle.ShortTime => "Short time (t)",
+        DiscordStyle.Relative => "Relative (R)",
+        _ => "Full date and time (F)",
+    };
+
     /// <summary>The thing that actually gets pasted into chat.</summary>
     public static string Build(IReadOnlyList<ConversionRow> rows, FormatOptions options)
     {
+        if (FormatOptions.NormalizeCopy(options.Copy) == CopyStyle.Discord)
+        {
+            // Every row is the same instant, so one timestamp says it all; Discord shows it in each reader's zone.
+            foreach (var row in rows)
+            {
+                if (row.Ok) return (options.Prefix ?? string.Empty) + DiscordTimestamp(row.Local, options.Discord) + (options.Suffix ?? string.Empty);
+            }
+
+            return string.Empty;
+        }
+
         var parts = rows.Where(r => r.Ok).Select(r => RowText(r, options)).ToList();
         if (parts.Count == 0) return string.Empty;
 
