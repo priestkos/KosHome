@@ -46,7 +46,7 @@ internal sealed record ModPlan(ModScan Scan, IReadOnlyList<TexPlan> Textures)
 }
 
 /// <summary>Decides, per texture, whether and how to shrink it. Rules, in order:
-/// excluded, not a diffuse/normal/mask, body protection, unreadable or irregular header → left alone.
+/// excluded, not a diffuse/normal, a mask (never touched, whatever the policy), body protection, unreadable or irregular header → left alone.
 /// Shrinking only drops whole mip levels (exact halving), so the texture keeps the pixels its author stored.
 /// Format: plain BGRA becomes BC7 when the role's rule says so; anything already block-compressed keeps its format,
 /// because re-encoding it loses quality and with BC7 as the only target never saves a byte.
@@ -66,6 +66,7 @@ internal static class Planner
             case TexRole.NotCharacter: return Keep("not a character texture (UI, VFX or world)");
             case TexRole.Other: return Keep("role not clear from its name");
             case TexRole.Mixed: return Keep("used for more than one role");
+            case TexRole.Mask: return Keep("mask: always kept uncompressed");
         }
 
         if (protectBody && e.Body)

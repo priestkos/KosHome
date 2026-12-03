@@ -33,7 +33,10 @@ internal static class LegacyImport
             var notes = new List<string>();
             config.Diffuse = Rule(root, "Base", "diffuse", notes);
             config.Normal = Rule(root, "Normal", "normal", notes);
-            config.Mask = Rule(root, "Mask", "mask", notes);
+            // Masks stay uncompressed (the user's rule), whatever AetherPress was set to.
+            config.Mask = Configuration.DefaultMask();
+            if (Str(root, "MaskFormat") is { } maskFormat)
+                notes.Add($"AetherPress's mask rule is ignored ({maskFormat}, {Str(root, "MaskScale") ?? "?"}): masks are always kept uncompressed");
             config.ProtectBody = Bool(root, "SkipSkinTextures") ?? true;
 
             // Never carried over as automatic: DataCompressor writes nothing without a preview unless the user turns

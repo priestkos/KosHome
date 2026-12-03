@@ -288,7 +288,8 @@ try
     imported.Normalize();
     Check("import-diffuse", imported.Diffuse is { Format: TargetFormat.Bc7, MaxSide: 2048 });
     Check("import-normal", imported.Normal is { Format: TargetFormat.Keep, MaxSide: 4096 });
-    Check("import-mask", imported.Mask is { Format: TargetFormat.Bc7, MaxSide: 2048 });
+    // Masks stay uncompressed (the user's rule): AetherPress's mask rule (BC7 2K here) is ignored and the note says so.
+    Check("import-mask-ignored", imported.Mask is { Format: TargetFormat.Keep, MaxSide: 0 } && note!.Contains("mask rule is ignored"), note ?? "");
     Check("import-auto-becomes-ask", imported.OnInstall == InstallMode.Ask && note!.Contains("asks first"), note ?? "");
     Check("import-protect", imported.ProtectBody);
     var bc5 = new Configuration();
@@ -305,9 +306,65 @@ try
         var mine = new Configuration();
         Check("import-local-file", LegacyImport.Apply(File.ReadAllText(apPath), mine) is not null);
         Check("import-local-untouched", File.GetLastWriteTimeUtc(apPath) == before);
+        mine.Normalize();
+        Check("import-local-mask-keep", mine.Mask is { Format: TargetFormat.Keep, MaxSide: 0 }, $"{mine.Mask?.Format}/{mine.Mask?.MaxSide}");
         Console.WriteLine($"  local AetherPress.json -> diffuse {mine.Diffuse?.Format}/{mine.Diffuse?.MaxSide}, normal {mine.Normal?.Format}/{mine.Normal?.MaxSide}, " +
                           $"mask {mine.Mask?.Format}/{mine.Mask?.MaxSide}, on install {mine.OnInstall}, protect {mine.ProtectBody}");
     }
+
+    // ---- Masks are never compressed (the user's standing rule) ------------------------------------------------------
+    var handMask = new Configuration { Mask = new RolePolicy { Format = TargetFormat.Bc7, MaxSide = 2048 } };
+    Check("mask-config-loads-as-keep", handMask.Normalize() && handMask.Mask is { Format: TargetFormat.Keep, MaxSide: 0 }, $"{handMask.Mask?.Format}/{handMask.Mask?.MaxSide}");
+    var keptMask = new Configuration();
+    keptMask.Normalize();
+    Check("mask-normalize-stable", !keptMask.Normalize());
+    const string M = "chara/equipment/e0001/texture/v01_c0101e0001_top_m.tex";
+    var maskPlan = Planner.Plan(Entry(M, MakeTex(TexFile.B8G8R8A8, 4096, 4096, 13)), new RolePolicy { Format = TargetFormat.Bc7, MaxSide = 2048 }, false, false);
+    Check("mask-planner-skips-hand-policy", !maskPlan.Change && maskPlan.Reason.Contains("mask"), maskPlan.Reason);
+    var legacyS = Planner.Plan(Entry("chara/equipment/e0001/texture/v01_c0101e0001_top_s.tex", MakeTex(TexFile.B8G8R8A8, 256, 256, 9)), bc7, false, false);
+    Check("mask-planner-skips-legacy-s", !legacyS.Change, legacyS.Reason);
+    // A configuration object with a mask rule set by hand and never normalized: still nothing planned for masks.
+    var rawMask = new Configuration { Diffuse = Configuration.DefaultDiffuse(), Normal = Configuration.DefaultNormal(),
+                                      Mask = new RolePolicy { Format = TargetFormat.Bc7, MaxSide = 512 }, ProtectBody = false };
+    var rawPlan = Planner.PlanMod(scan, rawMask);
+    Check("mask-planmod-skips", rawPlan.Textures.Any(t => t.Entry.Role == TexRole.Mask) && !rawPlan.Changes.Any(t => t.Entry.Role == TexRole.Mask),
+          string.Join(",", rawPlan.Changes.Select(c => c.Entry.Rel)));
+    Check("mask-policy-for-keep", rawMask.PolicyFor(TexRole.Mask) is { Format: TargetFormat.Keep, MaxSide: 0 });
+
+    // ---- Backup folder: chosen by the user, validated ---------------------------------------------------------------
+    var fakeMods = Path.Combine(scratch, "XIVMods");
+    var fakeGame = Path.Combine(scratch, "FINAL FANTASY XIV - A Realm Reborn");
+    var fakeHome = Path.Combine(scratch, "pluginConfigs", "KosHome", "DataCompressor");
+    var forbidden = new (string Label, string? Root)[] { ("the Penumbra mod folder", fakeMods), ("the game folder", fakeGame), ("DataCompressor's own folder", fakeHome) };
+    string? Place(string? path) => BackupFolder.CheckPlace(path, forbidden);
+    Check("folder-none", Place(null) is not null && Place("  ") is not null);
+    Check("folder-relative-refused", Place(@"backups\dc")?.Contains("full path") == true, Place(@"backups\dc") ?? "");
+    Check("folder-in-mods-refused", Place(Path.Combine(fakeMods, "Backups"))?.Contains("Penumbra mod folder") == true, Place(Path.Combine(fakeMods, "Backups")) ?? "");
+    Check("folder-is-mods-refused", Place(fakeMods + Path.DirectorySeparatorChar) is not null && Place(fakeMods.ToUpperInvariant()) is not null);
+    Check("folder-in-game-refused", Place(Path.Combine(fakeGame, "game", "x"))?.Contains("game folder") == true);
+    Check("folder-in-home-refused", Place(Path.Combine(fakeHome, "staging"))?.Contains("DataCompressor's own folder") == true);
+    Check("folder-dotdot-into-mods-refused", Place(Path.Combine(scratch, "other", "..", "XIVMods", "b")) is not null);
+    Check("folder-sibling-prefix-ok", Place(fakeMods + "2") is null && Place(Path.Combine(scratch, "DCBackups")) is null, Place(fakeMods + "2") ?? "");
+    Check("folder-unknown-root-refused", BackupFolder.CheckPlace(Path.Combine(scratch, "DCBackups"), [("the Penumbra mod folder", null)])?.Contains("unknown") == true);
+    var chosen = Path.Combine(scratch, "DCBackups", "new");
+    Check("folder-created-and-writable", BackupFolder.Validate(chosen, forbidden) is null && Directory.Exists(chosen) && !Directory.EnumerateFileSystemEntries(chosen).Any());
+    var aFile = Path.Combine(scratch, "plainfile");
+    File.WriteAllBytes(aFile, [1]);
+    Check("folder-cannot-create-refused", BackupFolder.Validate(Path.Combine(aFile, "sub"), forbidden) is not null);
+    Check("folder-change-refused-with-backups", BackupFolder.CanChange(3)?.Contains("Restore or forget the 3 backups first") == true, BackupFolder.CanChange(3) ?? "");
+    Check("folder-change-one", BackupFolder.CanChange(1)?.Contains("the 1 backup first") == true, BackupFolder.CanChange(1) ?? "");
+    Check("folder-change-ok-empty", BackupFolder.CanChange(0) is null);
+    var noFolder = new Configuration { BackupFolder = "   " };
+    noFolder.Normalize();
+    Check("folder-blank-is-none", noFolder.BackupFolder is null && new Configuration().BackupFolder is null);
+    Check("compress-needs-folder", BackupFolder.CompressBlock(null)?.Contains("Settings") == true && BackupFolder.CompressBlock(chosen) is null);
+
+    // ---- New installs: Automatic needs a backup folder ----------------------------------------------------------------
+    Check("install-off", InstallPolicy.Decide(InstallMode.Off, true).Action == InstallAction.None);
+    Check("install-ask", InstallPolicy.Decide(InstallMode.Ask, false) is { Action: InstallAction.Ask, Why: null });
+    Check("install-auto", InstallPolicy.Decide(InstallMode.Automatic, true) is { Action: InstallAction.Compress, Why: null });
+    var autoNoFolder = InstallPolicy.Decide(InstallMode.Automatic, false);
+    Check("install-auto-without-folder-asks", autoNoFolder.Action == InstallAction.Ask && autoNoFolder.Why?.Contains("backup folder") == true, autoNoFolder.Why ?? "");
 
     // ---- Atomic writes -----------------------------------------------------------------------------------------------
     var target = Path.Combine(scratch, "atomic.bin");
@@ -363,6 +420,27 @@ try
     Check("restore-damaged-refused", r4.Restored == 0 && r4.Errors.Count == 1 && File.ReadAllBytes(bFile).SequenceEqual(orig), string.Join("|", r4.Errors));
     store.Forget("bmod");
     Check("forget", store.List().Count == 0);
+
+    // Per mod: each mod has its own folder and index; forgetting or restoring one leaves the others alone, and a
+    // file of the user's own in the chosen folder is never deleted by Forget or the partial clean-up.
+    var cMod = Path.Combine(scratch, "cmod");
+    Directory.CreateDirectory(cMod);
+    File.WriteAllBytes(Path.Combine(cMod, "c_d.tex"), orig);
+    File.WriteAllBytes(bFile, orig);
+    store.EnsureBackup("bmod", "B Mod", bMod, "a/x_d.tex");
+    store.EnsureBackup("cmod", "C Mod", cMod, "c_d.tex");
+    Check("per-mod-index", File.Exists(Path.Combine(store.Root, "bmod", "manifest.json")) && File.Exists(Path.Combine(store.Root, "cmod", "manifest.json")) &&
+                           store.List().Count == 2);
+    var usersOwn = Path.Combine(store.Root, "cmod", "my notes.txt");
+    File.WriteAllText(usersOwn, "mine");
+    var usersPartial = Path.Combine(store.Root, "my download.partial");
+    File.WriteAllText(usersPartial, "mine");
+    store.Forget("cmod");
+    Check("forget-one-mod-only", store.List() is [{ ModDir: "bmod" }] && File.Exists(usersOwn) && !File.Exists(Path.Combine(store.Root, "cmod", "manifest.json")));
+    Check("restore-one-mod-only", store.Restore("bmod", bMod, false).Restored == 1 && store.List().Count == 0 && File.Exists(usersOwn));
+    Check("clean-partials-only-backup-files", store.CleanPartials() == 0 && File.Exists(usersPartial));
+    AtomicFile.TryDelete(usersOwn);
+    AtomicFile.TryDelete(usersPartial);
 
     Directory.CreateDirectory(Path.Combine(store.Root, "x", "files"));
     File.WriteAllBytes(Path.Combine(store.Root, "x", "files", "y.tex" + BackupStore.PartialSuffix), [1]);

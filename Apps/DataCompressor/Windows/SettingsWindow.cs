@@ -1,12 +1,15 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
+using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.Windowing;
+using KosHome.Apps.DataCompressor.Logic;
 using KosLib;
 
 namespace KosHome.Apps.DataCompressor.Windows;
 
-/// <summary>Rules per texture role, body protection, new installs, redraw, backup cap, and where the settings came from.</summary>
+/// <summary>Backup folder, rules per texture role (masks are fixed), body protection, new installs, redraw, backup cap,
+/// and where the settings came from.</summary>
 internal sealed class SettingsWindow : Window
 {
     private static readonly string[] FormatNames = ["Keep as it is", "BC7 (plain BGRA only)"];
@@ -15,7 +18,9 @@ internal sealed class SettingsWindow : Window
     private static readonly string[] RedrawNames = ["Nobody", "Me", "Everyone"];
 
     private readonly DataCompressorPlugin app;
+    private readonly FileDialogManager fileDialog = new();
     private bool confirmAutomatic;
+    private string? folderMessage;
 
     public SettingsWindow(DataCompressorPlugin app)
         : base("DataCompressor Settings###DataCompressorSettings")
@@ -28,6 +33,7 @@ internal sealed class SettingsWindow : Window
     public override void Draw()
     {
         var c = app.Config;
+        DrawBackupFolder();
         Kos.Section("Rules");
         ImGui.TextWrapped("Plain BGRA can become BC7 (a quarter of the size). Textures that are already compressed are never re-encoded. " +
                           "A size limit drops the largest stored mip levels, so the smaller copies the author shipped are kept byte for byte.");
@@ -39,9 +45,10 @@ internal sealed class SettingsWindow : Window
             ImGui.TableHeadersRow();
             Rule("Diffuse (_d, _base)", c.Diffuse!, p => app.EditRules(x => x.Diffuse = p));
             Rule("Normal (_n, _norm)", c.Normal!, p => app.EditRules(x => x.Normal = p));
-            Rule("Mask (_m, _mask, _s)", c.Mask!, p => app.EditRules(x => x.Mask = p));
             ImGui.EndTable();
         }
+
+        ImGui.TextUnformatted(Configuration.MaskRuleText + ".");
 
         if (c.Normal!.Format == TargetFormat.Bc7)
             Kos.Callout("Normal maps keep data in blue and alpha on some shaders; BC7 keeps all four channels but is lossy. Check a few in game.", ImGuiColors.DalamudOrange);
@@ -56,7 +63,13 @@ internal sealed class SettingsWindow : Window
         Kos.Section("New installs");
         var mode = (int)c.OnInstall;
         ImGui.SetNextItemWidth(-1);
-        if (ImGui.Combo("##install", ref mode, InstallNames, InstallNames.Length))
+        var installChanged = ImGui.Combo("##install", ref mode, InstallNames, InstallNames.Length);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Do nothing: new mods are left alone (default).\n" +
+                             "Ask: a notification and a New installs row; you preview and compress it yourself.\n" +
+                             "Automatic: the one new mod is backed up and compressed about 15 seconds after install, no preview.\n" +
+                             "Automatic needs a backup folder; without one it asks instead.");
+        if (installChanged)
         {
             if ((InstallMode)mode == InstallMode.Automatic && c.OnInstall != InstallMode.Automatic)
                 confirmAutomatic = true;
@@ -64,10 +77,13 @@ internal sealed class SettingsWindow : Window
                 app.EditRules(x => x.OnInstall = (InstallMode)mode);
         }
 
+        if (c.OnInstall == InstallMode.Automatic && c.BackupFolder is null)
+            Kos.Callout("No backup folder is chosen, so Automatic only asks (like Ask) until you choose one above.", ImGuiColors.DalamudOrange);
+
         if (confirmAutomatic)
         {
-            Kos.Callout("Automatic compresses every new mod about 15 seconds after Penumbra installs it, with the rules above and no preview. " +
-                        "Originals are still backed up first.", ImGuiColors.DalamudOrange);
+            Kos.Callout("Automatic compresses each new mod, one mod per run, about 15 seconds after Penumbra installs it, with the rules above and " +
+                        "no preview. Originals are still backed up first, to your backup folder.", ImGuiColors.DalamudOrange);
             if (ImGui.Button("Turn on Automatic"))
             {
                 app.EditRules(x => x.OnInstall = InstallMode.Automatic);
@@ -95,7 +111,7 @@ internal sealed class SettingsWindow : Window
         ImGui.SetNextItemWidth(140);
         if (ImGui.InputInt("##cap", ref cap, 5, 50))
             app.EditRules(x => x.BackupCapGb = cap);
-        ImGui.TextDisabled($"A run that would take the backups past the cap is refused. Store: {app.Store.Root}");
+        ImGui.TextDisabled("A run that would take the backups in your folder past the cap is refused.");
 
         if (c.ImportedFrom is not null)
         {
@@ -105,6 +121,46 @@ internal sealed class SettingsWindow : Window
 
         Kos.Section("About");
         ImGui.TextDisabled("Based on AetherPress by ShaalaXIV (MIT), rewritten. Conversion is done by Penumbra; nothing is bundled.");
+        fileDialog.Draw();
+    }
+
+    private void DrawBackupFolder()
+    {
+        Kos.Section("Backup folder");
+        var folder = app.Config.BackupFolder;
+        ImGui.TextWrapped("Every original is copied here before its mod is changed, one sub-folder per mod. " +
+                          "It must be outside the Penumbra mod folder, the game folder and the plugin's config folder.");
+        var shown = folder ?? "(none chosen)";
+        ImGui.SetNextItemWidth(-1);
+        ImGui.InputText("##backupfolder", ref shown, 1024, ImGuiInputTextFlags.ReadOnly);
+        if (folder is null)
+            Kos.Callout("No backup folder: nothing can be compressed until you choose one. Scanning and previews still work.", ImGuiColors.DalamudOrange);
+
+        var blocked = app.Busy ? "Wait for the running job to finish." : BackupFolder.CanChange(app.Backups.Count);
+        using (Dalamud.Interface.Utility.Raii.ImRaii.Disabled(blocked is not null))
+        {
+            if (ImGui.Button(folder is null ? "Choose folder..." : "Change folder..."))
+            {
+                folderMessage = null;
+                fileDialog.OpenFolderDialog("Choose the DataCompressor backup folder", (ok, path) =>
+                {
+                    if (ok)
+                        folderMessage = app.SetBackupFolder(path) is { } why ? why : null;
+                }, folder, false);
+            }
+
+            if (folder is not null)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button("Clear"))
+                    folderMessage = app.SetBackupFolder(null);
+            }
+        }
+
+        if (blocked is not null && folder is not null)
+            ImGui.TextDisabled(blocked);
+        if (folderMessage is not null)
+            Kos.Callout(folderMessage, ImGuiColors.DalamudRed);
     }
 
     private static void Rule(string label, RolePolicy policy, Action<RolePolicy> set)

@@ -57,11 +57,16 @@ public sealed class Configuration
     /// <summary>Normal maps (_n, _norm). Kept as they are by default: normals carry data in blue and alpha.</summary>
     public RolePolicy? Normal { get; set; }
 
-    /// <summary>Masks (_m, _mask, legacy _s). Kept as they are by default.</summary>
+    /// <summary>Masks (_m, _mask, legacy _s). Always Keep at any size: the user's standing rule is that masks stay
+    /// uncompressed, so <see cref="Normalize"/> resets any other value and the planner skips masks regardless.</summary>
     public RolePolicy? Mask { get; set; }
 
     /// <summary>Leave chara/human and custom body paths (skin, face, hair, tails) alone.</summary>
     public bool ProtectBody { get; set; } = true;
+
+    /// <summary>The folder the user chose for backups (one sub-folder per mod). Null until chosen; nothing is compressed
+    /// while it is null.</summary>
+    public string? BackupFolder { get; set; }
 
     public InstallMode OnInstall { get; set; } = InstallMode.Off;
 
@@ -88,6 +93,8 @@ public sealed class Configuration
 
     public static RolePolicy DefaultMask() => new() { Format = TargetFormat.Keep, MaxSide = 0 };
 
+    public const string MaskRuleText = "Masks (_m, _mask, legacy _s) are always kept uncompressed";
+
     /// <summary>Fills missing parts and clamps values; returns true when anything changed (the caller saves).</summary>
     public bool Normalize()
     {
@@ -101,6 +108,9 @@ public sealed class Configuration
             if (!Enum.IsDefined(p.Format)) { p.Format = TargetFormat.Keep; changed = true; }
         }
 
+        if (Mask.Format != TargetFormat.Keep || Mask.MaxSide != 0) { Mask = DefaultMask(); changed = true; }
+        if (BackupFolder is not null && string.IsNullOrWhiteSpace(BackupFolder)) { BackupFolder = null; changed = true; }
+
         if (!Enum.IsDefined(OnInstall)) { OnInstall = InstallMode.Off; changed = true; }
         if (!Enum.IsDefined(Redraw)) { Redraw = RedrawMode.Me; changed = true; }
         if (BackupCapGb is < 1 or > 2000) { BackupCapGb = Math.Clamp(BackupCapGb, 1, 2000); changed = true; }
@@ -113,7 +123,7 @@ public sealed class Configuration
     {
         Logic.TexRole.Diffuse => Diffuse ?? DefaultDiffuse(),
         Logic.TexRole.Normal => Normal ?? DefaultNormal(),
-        Logic.TexRole.Mask => Mask ?? DefaultMask(),
+        Logic.TexRole.Mask => DefaultMask(), // never anything else, whatever the file says
         _ => new RolePolicy(),
     };
 

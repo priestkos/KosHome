@@ -74,35 +74,47 @@ Shrinks the textures of installed Penumbra mods, after a preview, with a backup 
 [AetherPress](https://github.com/ShaalaXIV/AetherPress) by ShaalaXIV (MIT; notice in
 `Apps/DataCompressor/AETHERPRESS-LICENSE.txt`). The logic is rewritten; no AetherPress code is used.
 
+- **Backup folder first.** Settings > *Backup folder* opens a folder picker; the path is shown read-only. Until you
+  choose one, nothing can be compressed (scanning and previews still work). The folder must be a full path, creatable
+  and writable (a probe file is written and deleted), and outside the Penumbra mod folder (from Penumbra's
+  `GetModDirectory`), the game install and `pluginConfigs/KosHome/DataCompressor`. It cannot be changed or cleared while
+  it holds backups ("Restore or forget the N backups first"); files are never moved.
 - **Scan first, write later.** *Scan what I'm wearing* (the mods supplying your character's loaded textures, from
   Penumbra's resource paths), *Scan all mods*, or one mod from a list. Scanning only reads. The preview lists every
   texture with its role, current format, size and file size, what it would become, the saving, and why a texture is
   left alone. Mods are sorted by saving. Totals show disk saving and an estimate of video memory.
-- **Compress selected...** asks first, with the totals and the backup space it needs. For each file: check it has not
+- **Mod by mod.** Each mod in the preview has its own *Compress...* button; a run covers exactly one mod. It asks
+  first, with the mod's totals and the backup space it needs. For each file: check it has not
   changed since the scan, build the new texture outside the mod, check it, copy the original to the backup store and
   check the copy's hash, then replace the mod file in one step (write to `<file>.dcomp-new`, flush, rename over the
   file). A file that fails at any step keeps its original. Penumbra then reloads the mod, and you are redrawn.
-- **What changes.** Plain BGRA textures become BC7 (a quarter of the size) when the role's rule says so; Penumbra does
+- **What changes.** Plain BGRA diffuse and normal textures become BC7 (a quarter of the size) when the role's rule says so; Penumbra does
   the conversion through its own `ConvertTextureFile` IPC, so nothing is bundled. Textures already block-compressed
   (BC1-BC7) are never re-encoded. A size limit drops the largest stored mip levels, so the smaller copies the author
   shipped are kept byte for byte; a texture without stored smaller levels keeps its size, unless it is converted
   anyway (Penumbra then builds the levels). BC results need both sides a multiple of 4.
-- **What is never touched:** ID maps (`_id`), anything outside `chara/` (UI, VFX, world), files no option redirects
+- **What is never touched:** masks (`_m`, `_mask`, legacy `_s`) are always kept uncompressed, at any size, with no
+  setting to change it; ID maps (`_id`), anything outside `chara/` (UI, VFX, world), files no option redirects
   to, textures with an irregular mip table, and, while *Protect body* is on (default), `chara/human/...` and custom body
   paths (skin, face, hair, tails). Role comes from the game path the mod redirects to the file: `_d`/`_base` diffuse,
   `_n`/`_norm` normal, `_m`/`_mask`/`_s` mask.
-- **Backups:** `pluginConfigs/KosHome/DataCompressor/backups/<mod folder>/`, one per mod, holding the true originals
-  (a later run never overwrites them). *Restore* per mod or *Restore all*; a file changed since DataCompressor wrote it
-  (a mod update) is skipped unless you press *Restore anyway*. *Forget...* deletes a backup after asking. The cap
-  (default 25 GB) refuses a run that would pass it; *Forget oldest to fit the cap...* lists what it would delete first.
+- **Backups:** `<your backup folder>/<mod folder>/`, one per mod with its own `manifest.json` index and `files/`,
+  holding the true originals (a later run never overwrites them), so one mod's backup can be restored or deleted on
+  its own. *Restore* per mod or *Restore all*; a file changed since DataCompressor wrote it (a mod update) is skipped
+  unless you press *Restore anyway*. *Forget...* deletes only that mod's index and files (anything else you keep in
+  its folder stays). The cap (default 25 GB, for the whole folder) refuses a run that would pass it, and free space is
+  checked on the backup folder's drive; *Forget oldest to fit the cap...* lists what it would delete first. Backups
+  found in the old location (`pluginConfigs/KosHome/DataCompressor/backups`) are listed read-only with *Restore*.
 - **Exclusions:** a *Skip* tick per texture and *Never compress this mod*, both saved.
 - **New installs:** *Do nothing* (default), *Ask* (a notification and a *New installs* tab with Preview), or
-  *Automatic* (opt-in, with its own confirmation; backs up, then compresses ~15 s after the install).
+  *Automatic* (opt-in, with its own confirmation; backs up, then compresses that one mod ~15 s after the install).
+  Automatic needs a backup folder: without one it behaves as *Ask* and the notification says why.
 - **One job at a time**, off the game's main thread, with a progress bar and *Cancel* (takes effect between files).
 - **AetherPress still loaded:** previews work, but nothing is written, and a running job stops if AetherPress loads.
-- **Settings import:** on first start it reads `pluginConfigs/AetherPress.json` once (never writes it): Base/Normal/Mask
-  scale and format, skin protection. AetherPress's automatic compression of new mods becomes *Ask*; BC5 becomes BC7;
-  automatic compression of worn items is not carried over. Settings shows what was mapped.
+- **Settings import:** on first start it reads `pluginConfigs/AetherPress.json` once (never writes it): Base/Normal
+  scale and format, skin protection. Its mask rule is ignored (masks stay uncompressed) and the note says so.
+  AetherPress's automatic compression of new mods becomes *Ask*; BC5 becomes BC7; automatic compression of worn items
+  is not carried over. Settings shows what was mapped.
 
 What it fixes compared with AetherPress 1.3.8: no backup and in-place, non-atomic overwrites; already-compressed
 normal maps converted to 4x larger BGRA by the default rule; textures whose mip byte has its flag bit set (or whose
@@ -145,7 +157,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/koshome` | Open or close the tablet |
 | `/aetherpath`, `/ap` | Aetherpath; `cfg`, `config` or `settings` opens its settings |
 | `/pcharsync` | Character Sync settings |
-| `/dcomp` | DataCompressor; `settings`, `probe` (read-only report: Penumbra, mod folder, backups, AetherPress) |
+| `/dcomp` | DataCompressor; `settings`, `probe` (read-only report: Penumbra, mod folder, backup folder, backups, AetherPress) |
 | `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) adds `expression = result` to its history |
 | `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
@@ -197,8 +209,8 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 A host xUnit suite (75 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
 defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (53), Quill14 (70) and
 Wardrobe14 (10); console checks for Character Sync (72), FrontlineAdvisor (185), GateAlert (52), KeyLock (65), Nameplate Offset (25),
-VenueLedger (228), WorldClock14 (550,827), DataCompressor (168: tex header, roles, planner, backups and restore,
-atomic writes, apply with a stand-in converter, settings import) and Aetherpath (logic and maths). All fourteen run in CI before the build.
+VenueLedger (228), WorldClock14 (550,827), DataCompressor (199: tex header, roles, planner, mask rule, backup folder
+checks, per-mod backups and restore, atomic writes, apply with a stand-in converter, new-install mode, settings import) and Aetherpath (logic and maths). All fourteen run in CI before the build.
 
 ```
 powershell -File tests/run-all.ps1    # 14 test projects
@@ -220,7 +232,8 @@ powershell -File tests/run-all.ps1    # 14 test projects
 - DataCompressor is not verified in game: the conversion through Penumbra's `ConvertTextureFile`, the mod reload and
   the redraw are taken from Penumbra 1.7.2.1's decompiled code, not a live run. The offline tests use a stand-in
   converter. Whether the game accepts a BC texture whose size is not a multiple of 4 is not tested; DataCompressor
-  never makes one. Normal maps and masks are kept as they are by default; BC7 for them is your call.
+  never makes one. Normal maps are kept as they are by default; BC7 for them is your call. Masks are never compressed.
+  The backup-folder picker (Dalamud's file dialog) is not tried in game.
 - The no-network test scans KosHome.dll only, not the bundled Penumbra and Glamourer API libraries.
 
 ## Layout
