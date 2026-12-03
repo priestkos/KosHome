@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace KosHome.Apps.NameplateOffset;
 
@@ -200,4 +201,69 @@ internal static class HeightRules
 
         return OffsetRules.TryParse(trimmed, out value) ? Command.SetHeight : Command.Invalid;
     }
+
+    /// <summary>Signed, two decimals, invariant culture: the form every chat reply uses.</summary>
+    public static string Yalms(float value) => value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
+
+    /// <summary>Local chat reply to <c>/npoffset &lt;n&gt;</c>; <paramref name="value"/> is after clamping.</summary>
+    public static string SetHeightReply(Profile profile, bool enabled, bool mounted, float value)
+    {
+        var text = value == 0f
+                       ? "Your nameplate height reset (0 yalms)."
+                       : $"Your nameplate height set to {Yalms(value)} yalms.";
+        if (!profile.IncludeSelf)
+        {
+            text += " 'My character' is unticked under Apply to, so your plate does not move.";
+        }
+        else if (mounted && profile.MountedEnabled)
+        {
+            text += $" You are mounted: your mounted height ({Yalms(profile.MountedOffset)} yalms) is used until you dismount.";
+        }
+
+        if (!enabled)
+        {
+            text += " Nameplate Offset is off: /npoffset toggle turns it on.";
+        }
+
+        return text;
+    }
+
+    /// <summary>Local chat reply to <c>/npoffset toggle</c>, after the switch. Names the height your plate really uses.</summary>
+    public static string ToggleReply(Profile profile, bool enabled, bool mounted)
+    {
+        if (!enabled)
+        {
+            return "Nameplate Offset off; every plate is back where the game put it. /npoffset toggle turns it back on.";
+        }
+
+        if (!profile.IncludeSelf)
+        {
+            return "Nameplate Offset on (your own plate is not lifted: 'My character' is unticked under Apply to).";
+        }
+
+        return mounted && profile.MountedEnabled
+                   ? $"Nameplate Offset on (your mounted height {Yalms(profile.MountedOffset)} yalms, until you dismount)."
+                   : $"Nameplate Offset on (your height {Yalms(profile.Offset)} yalms).";
+    }
+
+    /// <summary>Tooltip of "Separate settings for this character" while logged in.</summary>
+    public static string PresetTooltip(bool hasPreset) =>
+        hasPreset
+            ? "This character has its own heights and Apply to ticks. Ctrl+click to untick: deletes this character's own settings and goes back to the shared settings."
+            : "Give this character its own heights and Apply to ticks, starting from the shared settings.";
+
+    /// <summary>
+    /// What a click on "Separate settings for this character" does. Ticking copies the shared
+    /// settings; unticking deletes this character's own settings, so it needs Ctrl+click.
+    /// </summary>
+    public static PresetChange PresetClick(bool hadPreset, bool ctrl) =>
+        !hadPreset ? PresetChange.Create : ctrl ? PresetChange.Delete : PresetChange.None;
+}
+
+/// <summary>Result of a click on the per-character preset checkbox.</summary>
+public enum PresetChange
+{
+    None,
+    Create,
+    Delete,
 }
