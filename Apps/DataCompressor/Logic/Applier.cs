@@ -7,23 +7,33 @@ internal interface ITexConverter
     Task ToBc7Async(string input, string output, CancellationToken cancel);
 }
 
-internal sealed record FileOutcome(string Rel, bool Written, string Message, long Before, long After);
+/// <summary>One file's result. <paramref name="NeedsRestore"/>: the mod file was replaced but is not what was planned
+/// and could not be put back, so the user must restore it.</summary>
+internal sealed record FileOutcome(string Rel, bool Written, string Message, long Before, long After, bool NeedsRestore = false);
 
 internal sealed record ApplyResult(string ModDir, IReadOnlyList<FileOutcome> Files)
 {
     public int Written => Files.Count(f => f.Written);
 
-    public int Failed => Files.Count(f => !f.Written);
+    /// <summary>Files left as they were.</summary>
+    public int Failed => Files.Count(f => !f.Written && !f.NeedsRestore);
+
+    public int NeedsRestore => Files.Count(f => f.NeedsRestore);
 
     public long Saved => Files.Where(f => f.Written).Sum(f => f.Before - f.After);
 }
 
 /// <summary>Carries out one mod's plan, one file at a time. For each file: check it is unchanged since the preview,
 /// build the new texture in the staging folder and check it, back up the original (copied and hash-checked), then
-/// replace the mod file atomically and hash-check the result. A file that fails at any step keeps its original; a
-/// cancel takes effect between files, never inside one.</summary>
+/// replace the mod file atomically and hash-check the result. A file that fails before the replace keeps what it had;
+/// after the replace, the outcome reports what is on disk (a bad result is replaced by the original from the backup).
+/// A cancel takes effect between files, never inside one. Files reached through a junction or symbolic link are
+/// left alone.</summary>
 internal static class Applier
 {
+    /// <summary>Tests only: runs right after a mod file is replaced, before it is checked.</summary>
+    internal static Action<string>? TestAfterReplace;
+
     public static async Task<ApplyResult> ApplyAsync(ModPlan plan, string modFolder, BackupStore store, ITexConverter converter,
                                                      string stagingDir, Action<string>? progress, CancellationToken cancel)
     {
@@ -59,93 +69,143 @@ internal static class Applier
 
         try
         {
-            if (!Unchanged(path, t.Entry))
-                return Fail("changed since the preview; scan again");
-
-            // A file with a backup may be processed again only while it still holds our output or the original;
-            // anything else is a newer version of the mod, and its backup would restore the old one.
-            if (store.Find(mod.ModDir, rel) is { } existing)
+            string newHash;
+            long newSize;
+            try
             {
-                var now = AtomicFile.Sha256(path);
-                if (!string.Equals(now, existing.WrittenSha256, StringComparison.Ordinal) &&
-                    !string.Equals(now, existing.OriginalSha256, StringComparison.Ordinal))
-                    return Fail("its backup is from an older version of the mod; restore or forget this mod's backup first");
+                if (PathSafety.LinkBelow(modFolder, path) is not null)
+                    return Fail(PathSafety.LinkedMessage);
+                if (!Unchanged(path, t.Entry))
+                    return Fail("changed since the preview; scan again");
+
+                // A file with a backup may be processed again only while it still holds our output or the original;
+                // anything else is a newer version of the mod, and its backup would restore the old one.
+                if (store.Find(mod.ModDir, rel) is { } existing)
+                {
+                    var now = AtomicFile.Sha256(path);
+                    if (!BackupStore.IsOurs(existing, now) && !string.Equals(now, existing.OriginalSha256, StringComparison.Ordinal))
+                        return Fail("its backup is from an older version of the mod; restore or forget this mod's backup first");
+                }
+
+                // 1. Build the new file outside the mod.
+                var info = t.Entry.Info!;
+                string output;
+                switch (t.Steps)
+                {
+                    case PlanSteps.DropOnly:
+                        output = Temp();
+                        Drop(path, info, t.Drop, output);
+                        break;
+                    case PlanSteps.ConvertOnly:
+                        output = Temp();
+                        await converter.ToBc7Async(path, output, cancel).ConfigureAwait(false);
+                        break;
+                    case PlanSteps.DropThenConvert:
+                    {
+                        var smaller = Temp();
+                        Drop(path, info, t.Drop, smaller);
+                        output = Temp();
+                        await converter.ToBc7Async(smaller, output, cancel).ConfigureAwait(false);
+                        break;
+                    }
+                    case PlanSteps.ConvertThenDrop:
+                    {
+                        var converted = Temp();
+                        await converter.ToBc7Async(path, converted, cancel).ConfigureAwait(false);
+                        var full = TexFile.ReadInfo(converted, out var convError) ?? throw new InvalidDataException($"converter output: {convError}");
+                        if (!full.IsRegular || full.UsableMips <= t.Drop || full.Width != info.Width || full.Height != info.Height)
+                            throw new InvalidDataException("converter output has no smaller levels");
+                        output = Temp();
+                        Drop(converted, full, t.Drop, output);
+                        break;
+                    }
+                    default:
+                        return Fail("nothing to do");
+                }
+
+                // 2. Check what was built before anything in the mod changes.
+                var made = TexFile.ReadInfo(output, out var error);
+                if (made is null)
+                    return Fail($"the new texture is unreadable: {error}");
+                if (made.Format != t.NewFormat || made.Width != t.NewWidth || made.Height != t.NewHeight || !made.IsRegular)
+                    return Fail($"the new texture is not what was planned ({TexFile.FormatName(made.Format)} {made.Width}x{made.Height})");
+                newSize = new FileInfo(output).Length;
+                if (newSize >= t.Entry.Size)
+                    return Fail("the new texture is not smaller; original kept");
+
+                // 3. Back up the original (no-op when this file's original is already backed up), and note the new
+                //    file's hash in the index before the mod changes, so a restore recognises it whatever happens next.
+                cancel.ThrowIfCancellationRequested();
+                store.EnsureBackup(mod.ModDir, mod.ModName, modFolder, rel);
+                if (!Unchanged(path, t.Entry))
+                    return Fail("changed while it was being converted; original kept");
+                newHash = AtomicFile.Sha256(output);
+                store.RecordPending(mod.ModDir, rel, newHash);
+
+                // 4. Replace atomically (when this throws, the old file is still in place).
+                AtomicFile.CopyOver(output, path);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex.Message);
             }
 
-            // 1. Build the new file outside the mod.
-            var info = t.Entry.Info!;
-            string output;
-            switch (t.Steps)
-            {
-                case PlanSteps.DropOnly:
-                    output = Temp();
-                    Drop(path, info, t.Drop, output);
-                    break;
-                case PlanSteps.ConvertOnly:
-                    output = Temp();
-                    await converter.ToBc7Async(path, output, cancel).ConfigureAwait(false);
-                    break;
-                case PlanSteps.DropThenConvert:
-                {
-                    var smaller = Temp();
-                    Drop(path, info, t.Drop, smaller);
-                    output = Temp();
-                    await converter.ToBc7Async(smaller, output, cancel).ConfigureAwait(false);
-                    break;
-                }
-                case PlanSteps.ConvertThenDrop:
-                {
-                    var converted = Temp();
-                    await converter.ToBc7Async(path, converted, cancel).ConfigureAwait(false);
-                    var full = TexFile.ReadInfo(converted, out var convError) ?? throw new InvalidDataException($"converter output: {convError}");
-                    if (!full.IsRegular || full.UsableMips <= t.Drop || full.Width != info.Width || full.Height != info.Height)
-                        throw new InvalidDataException("converter output has no smaller levels");
-                    output = Temp();
-                    Drop(converted, full, t.Drop, output);
-                    break;
-                }
-                default:
-                    return Fail("nothing to do");
-            }
-
-            // 2. Check what was built before anything in the mod changes.
-            var made = TexFile.ReadInfo(output, out var error);
-            if (made is null)
-                return Fail($"the new texture is unreadable: {error}");
-            if (made.Format != t.NewFormat || made.Width != t.NewWidth || made.Height != t.NewHeight || !made.IsRegular)
-                return Fail($"the new texture is not what was planned ({TexFile.FormatName(made.Format)} {made.Width}x{made.Height})");
-            var newSize = new FileInfo(output).Length;
-            if (newSize >= t.Entry.Size)
-                return Fail("the new texture is not smaller; original kept");
-
-            // 3. Back up the original (no-op when this file's original is already backed up).
-            cancel.ThrowIfCancellationRequested();
-            store.EnsureBackup(mod.ModDir, mod.ModName, modFolder, rel);
-
-            // 4. Replace atomically, then prove the mod now holds exactly the new bytes.
-            if (!Unchanged(path, t.Entry))
-                return Fail("changed while it was being converted; original kept");
-            var newHash = AtomicFile.Sha256(output);
-            AtomicFile.CopyOver(output, path);
-            var written = AtomicFile.Sha256(path);
-            if (!string.Equals(written, newHash, StringComparison.Ordinal))
-                return Fail("the written file does not match; restore this mod");
-            store.RecordWritten(mod.ModDir, rel, newSize, written);
-            return new FileOutcome(rel, true, t.Reason, t.Entry.Size, newSize);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return Fail(ex.Message);
+            // 5. The mod file is replaced: from here on the outcome says what is on disk.
+            return AfterReplace(store, mod.ModDir, rel, path, t, newHash, newSize);
         }
         finally
         {
             foreach (var temp in temps)
                 AtomicFile.TryDelete(temp);
         }
+    }
+
+    private static FileOutcome AfterReplace(BackupStore store, string modDir, string rel, string path, TexPlan t, string newHash, long newSize)
+    {
+        try
+        {
+            TestAfterReplace?.Invoke(path);
+            var written = AtomicFile.Sha256(path);
+            if (!string.Equals(written, newHash, StringComparison.Ordinal))
+                return PutBack(store, modDir, rel, path, t.Entry.Size, "the written file did not match what was built");
+            try
+            {
+                store.RecordWritten(modDir, rel, newSize, written);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+            {
+                // The pending hash saved before the replace already lets Restore recognise this file.
+                return new FileOutcome(rel, true, $"{t.Reason} (the backup index could not be updated: {ex.Message}; Restore still works)", t.Entry.Size, newSize);
+            }
+
+            return new FileOutcome(rel, true, t.Reason, t.Entry.Size, newSize);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new FileOutcome(rel, false, $"replaced, but it could not be checked ({ex.Message}); restore this mod", t.Entry.Size, t.Entry.Size, NeedsRestore: true);
+        }
+    }
+
+    /// <summary>Puts the original back from the backup after a bad write, and says what the mod holds now.</summary>
+    private static FileOutcome PutBack(BackupStore store, string modDir, string rel, string path, long before, string why)
+    {
+        try
+        {
+            var entry = store.Find(modDir, rel) ?? throw new IOException("no backup entry");
+            AtomicFile.CopyOver(store.BackupPath(modDir, rel), path);
+            if (string.Equals(AtomicFile.Sha256(path), entry.OriginalSha256, StringComparison.Ordinal))
+                return new FileOutcome(rel, false, $"{why}; the original was put back", before, entry.OriginalSize);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            return new FileOutcome(rel, false, $"{why}, and the original could not be put back ({ex.Message}); restore this mod", before, before, NeedsRestore: true);
+        }
+
+        return new FileOutcome(rel, false, $"{why}, and the original could not be put back; restore this mod", before, before, NeedsRestore: true);
     }
 
     private static void Drop(string source, TexInfo info, int drop, string output)

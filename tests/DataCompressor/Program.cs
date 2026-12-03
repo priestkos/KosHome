@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using KosHome.Apps.DataCompressor;
 using KosHome.Apps.DataCompressor.Logic;
 
@@ -444,7 +447,8 @@ try
 
     Directory.CreateDirectory(Path.Combine(store.Root, "x", "files"));
     File.WriteAllBytes(Path.Combine(store.Root, "x", "files", "y.tex" + BackupStore.PartialSuffix), [1]);
-    Check("clean-partials", store.CleanPartials() == 1 && !Directory.EnumerateFiles(store.Root, "*.partial", SearchOption.AllDirectories).Any());
+    Check("clean-partials-skips-folder-without-index", store.CleanPartials() == 0 && File.Exists(Path.Combine(store.Root, "x", "files", "y.tex" + BackupStore.PartialSuffix)));
+    Directory.Delete(Path.Combine(store.Root, "x"), true);
     Check("bad-mod-name-refused", Throws(() => store.EnsureBackup("..", "x", bMod, "a/x_d.tex")));
     Check("bad-rel-refused", Throws(() => store.EnsureBackup("bmod", "x", bMod, "../../escape.tex")));
 
@@ -551,6 +555,357 @@ try
         Check("cancel-before-start", cancelled);
     }
 
+
+    // ---- Review fixes (DC-1 .. DC-11) ---------------------------------------------------------------------------
+    // A directory link: a symbolic link when the OS allows it, else a junction (no admin rights needed). Null when
+    // neither can be made; the tests that need one then say SKIP.
+    string? MakeDirLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return "symbolic link";
+        }
+        catch (Exception)
+        {
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in new[] { "/c", "mklink", "/J", link, target })
+                psi.ArgumentList.Add(a);
+            using var proc = Process.Start(psi)!;
+            proc.WaitForExit(10_000);
+            return Directory.Exists(link) && new DirectoryInfo(link).LinkTarget is not null ? "junction" : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    void RemoveLink(string link)
+    {
+        if (new DirectoryInfo(link).LinkTarget is not null)
+            Directory.Delete(link); // not recursive: removes the link, never what it points at
+    }
+
+    (ModPlan Plan, string Folder, string File, byte[] Orig) FreshMod(string name)
+    {
+        var folder = Path.Combine(aMods, name);
+        Directory.CreateDirectory(Path.Combine(folder, "t"));
+        var data = MakeTex(TexFile.B8G8R8A8, 256, 256, 1);
+        var file = Path.Combine(folder, "t", "d.tex");
+        File.WriteAllBytes(file, data);
+        File.WriteAllText(Path.Combine(folder, "default_mod.json"), "{ \"Files\": { \"chara/equipment/e1/texture/v01_c0101e0001_top_d.tex\": \"t\\\\d.tex\" } }");
+        var cfg = new Configuration();
+        cfg.Normalize();
+        return (Planner.PlanMod(ModScanner.Scan(aMods, name, name, CancellationToken.None), cfg), folder, file, data);
+    }
+
+    string Lines(RestoreResult r) => string.Join(" | ", r.Errors.Concat(r.Conflicts));
+
+    // DC-1: the chosen folder may hold other programs' data. Backups live in their own sub-folder, and only a
+    // manifest DataCompressor wrote (format marker, ModDir = folder name) counts as a backup.
+    var chosenDir = Path.Combine(scratch, "UserChosen");
+    var foreignDir = Path.Combine(chosenDir, "OtherApp");
+    Directory.CreateDirectory(Path.Combine(foreignDir, "files"));
+    File.WriteAllText(Path.Combine(foreignDir, "manifest.json"), "{\"Files\":[]}");
+    File.WriteAllText(Path.Combine(foreignDir, "files", "data.bin"), "theirs");
+    File.WriteAllText(Path.Combine(foreignDir, "files", "upload.partial"), "theirs");
+    var userStore = BackupStore.ForChosenFolder(chosenDir);
+    Check("dc1-own-subfolder", Path.GetDirectoryName(Path.GetFullPath(userStore.Root)) == Path.GetFullPath(chosenDir), userStore.Root);
+    Check("dc1-foreign-not-listed", userStore.List().Count == 0, string.Join(",", userStore.List().Select(b => b.ModDir)));
+    var fr1 = userStore.Restore("OtherApp", bMod, false);
+    Check("dc1-foreign-restore-refused", fr1.Restored == 0 && fr1.Errors.Count == 1, Lines(fr1));
+    userStore.Forget("OtherApp");
+    userStore.CleanPartials();
+    Check("dc1-foreign-untouched", File.Exists(Path.Combine(foreignDir, "manifest.json")) && File.Exists(Path.Combine(foreignDir, "files", "data.bin")) &&
+                                   File.Exists(Path.Combine(foreignDir, "files", "upload.partial")));
+    var lookAlike = Path.Combine(userStore.Root, "Look Alike");
+    Directory.CreateDirectory(Path.Combine(lookAlike, "files"));
+    File.WriteAllText(Path.Combine(lookAlike, "manifest.json"), "{\"Version\":1,\"ModDir\":\"Look Alike\",\"Files\":[]}");
+    File.WriteAllText(Path.Combine(lookAlike, "files", "x.partial"), "theirs");
+    var misnamed = Path.Combine(userStore.Root, "Misnamed");
+    Directory.CreateDirectory(misnamed);
+    File.WriteAllText(Path.Combine(misnamed, "manifest.json"), "{\"Format\":\"" + BackupStore.FormatId + "\",\"ModDir\":\"Someone Else\",\"Files\":[]}");
+    Check("dc1-unmarked-not-listed", userStore.List().Count == 0, string.Join(",", userStore.List().Select(b => b.ModDir)));
+    var fr2 = userStore.Restore("Look Alike", bMod, false);
+    var fr3 = userStore.Restore("Misnamed", bMod, false);
+    userStore.Forget("Look Alike");
+    userStore.Forget("Misnamed");
+    userStore.CleanPartials();
+    Check("dc1-unmarked-untouched", fr2.Restored == 0 && fr3.Restored == 0 && File.Exists(Path.Combine(lookAlike, "manifest.json")) &&
+                                    File.Exists(Path.Combine(lookAlike, "files", "x.partial")) && File.Exists(Path.Combine(misnamed, "manifest.json")));
+    File.WriteAllBytes(bFile, orig);
+    userStore.EnsureBackup("bmod", "B Mod", bMod, "a/x_d.tex");
+    Check("dc1-own-backup-listed", userStore.List() is [{ ModDir: "bmod", Files: 1 }] && userStore.Load("bmod")?.Format == BackupStore.FormatId,
+          string.Join(",", userStore.List().Select(b => b.ModDir)));
+    File.WriteAllBytes(Path.Combine(userStore.Root, "bmod", "files", "a", "y.tex" + BackupStore.PartialSuffix), [1]);
+    Check("dc1-own-partials-cleaned", userStore.CleanPartials() == 1);
+    Check("dc1-own-backup-restores", userStore.Restore("bmod", bMod, false) is { Restored: 1, Complete: true } && userStore.List().Count == 0);
+    // The first build's location (pluginConfigs) has manifests without the marker; they are still restorable there.
+    var legacyStore = new BackupStore(Path.Combine(scratch, "oldplace", "backups"), legacy: true);
+    Directory.CreateDirectory(Path.Combine(legacyStore.Root, "bmod", "files", "a"));
+    File.WriteAllBytes(Path.Combine(legacyStore.Root, "bmod", "files", "a", "x_d.tex"), orig);
+    File.WriteAllBytes(bFile, [4, 3, 2, 1]);
+    File.WriteAllText(Path.Combine(legacyStore.Root, "bmod", "manifest.json"),
+        "{\"Version\":1,\"ModDir\":\"bmod\",\"ModName\":\"B Mod\",\"Files\":[{\"Rel\":\"a/x_d.tex\",\"OriginalSize\":" + orig.Length +
+        ",\"OriginalSha256\":\"" + AtomicFile.Sha256(Path.Combine(legacyStore.Root, "bmod", "files", "a", "x_d.tex")) + "\",\"WrittenSize\":4,\"WrittenSha256\":\"" + AtomicFile.Sha256(bFile) + "\"}]}");
+    Check("dc1-legacy-listed", legacyStore.List() is [{ ModDir: "bmod", Files: 1 }]);
+    var lr = legacyStore.Restore("bmod", bMod, false);
+    Check("dc1-legacy-restores", lr is { Restored: 1, Complete: true } && File.ReadAllBytes(bFile).SequenceEqual(orig), Lines(lr));
+
+    // DC-2: a step that fails after the mod file was replaced must not report "kept as it was".
+    var d2Store = new BackupStore(Path.Combine(scratch, "d2backups"));
+    var (d2Plan, d2Folder, d2File, d2Orig) = FreshMod("D2Mod");
+    d2Store.BeforeSave = why => { if (why == "written") throw new IOException("disk full (test)"); };
+    var d2 = await Applier.ApplyAsync(d2Plan, d2Folder, d2Store, conv, staging, null, CancellationToken.None);
+    d2Store.BeforeSave = null;
+    var d2Out = d2.Files.Single();
+    var d2Changed = !File.ReadAllBytes(d2File).SequenceEqual(d2Orig);
+    Check("dc2-outcome-matches-disk", d2Out.Written == d2Changed, $"written={d2Out.Written} changed={d2Changed}: {d2Out.Message}");
+    var d2r = d2Store.Restore("D2Mod", d2Folder, force: false);
+    Check("dc2-restore-without-force", d2r.Complete && File.ReadAllBytes(d2File).SequenceEqual(d2Orig), Lines(d2r));
+
+    // The reviewer's case: the manifest cannot be written on a second run (read-only file).
+    var d2bStore = new BackupStore(Path.Combine(scratch, "d2bbackups"));
+    var (d2bPlan, d2bFolder, d2bFile, d2bOrig) = FreshMod("D2bMod");
+    Check("dc2b-first-run", (await Applier.ApplyAsync(d2bPlan, d2bFolder, d2bStore, conv, staging, null, CancellationToken.None)).Written == 1);
+    var d2bCfg = new Configuration();
+    d2bCfg.Normalize();
+    d2bCfg.Diffuse = new RolePolicy { Format = TargetFormat.Bc7, MaxSide = 128 };
+    var d2bPlan2 = Planner.PlanMod(ModScanner.Scan(aMods, "D2bMod", "D2bMod", CancellationToken.None), d2bCfg);
+    var d2bManifest = Path.Combine(d2bStore.Root, "D2bMod", "manifest.json");
+    var d2bBefore = AtomicFile.Sha256(d2bFile);
+    File.SetAttributes(d2bManifest, FileAttributes.ReadOnly);
+    var d2bOut = (await Applier.ApplyAsync(d2bPlan2, d2bFolder, d2bStore, conv, staging, null, CancellationToken.None)).Files.Single();
+    File.SetAttributes(d2bManifest, FileAttributes.Normal);
+    var d2bChanged = AtomicFile.Sha256(d2bFile) != d2bBefore;
+    Check("dc2b-outcome-matches-disk", d2bOut.Written == d2bChanged, $"written={d2bOut.Written} changed={d2bChanged}: {d2bOut.Message}");
+    var d2br = d2bStore.Restore("D2bMod", d2bFolder, force: false);
+    Check("dc2b-restore-without-force", d2br.Complete && File.ReadAllBytes(d2bFile).SequenceEqual(d2bOrig), Lines(d2br));
+
+    // The written file reads back wrong: the original is put back from the backup, so "kept" is true.
+    var d2cStore = new BackupStore(Path.Combine(scratch, "d2cbackups"));
+    var (d2cPlan, d2cFolder, d2cFile, d2cOrig) = FreshMod("D2cMod");
+    Applier.TestAfterReplace = path => File.AppendAllBytes(path, [0xEE]);
+    var d2cOut = (await Applier.ApplyAsync(d2cPlan, d2cFolder, d2cStore, conv, staging, null, CancellationToken.None)).Files.Single();
+    Applier.TestAfterReplace = null;
+    Check("dc2c-mismatch-original-put-back", !d2cOut.Written && File.ReadAllBytes(d2cFile).SequenceEqual(d2cOrig), d2cOut.Message);
+
+    // DC-3: a restore that stopped after putting a file back and deleting its backup copy, before the index was saved.
+    var d3Store = new BackupStore(Path.Combine(scratch, "d3backups"));
+    var (d3Plan, d3Folder, d3File, d3Orig) = FreshMod("D3Mod");
+    Check("dc3-written", (await Applier.ApplyAsync(d3Plan, d3Folder, d3Store, conv, staging, null, CancellationToken.None)).Written == 1);
+    File.WriteAllBytes(d3File, d3Orig);
+    File.Delete(Path.Combine(d3Store.Root, "D3Mod", "files", "t", "d.tex"));
+    var d3r = d3Store.Restore("D3Mod", d3Folder, false);
+    Check("dc3-restore-resumes", d3r.Complete && d3Store.List().Count == 0, Lines(d3r));
+
+    // DC-4: an unreadable manifest is reported, never thrown, and left in place.
+    var d4Store = new BackupStore(Path.Combine(scratch, "d4backups"));
+    Directory.CreateDirectory(Path.Combine(d4Store.Root, "Broken"));
+    File.WriteAllText(Path.Combine(d4Store.Root, "Broken", "manifest.json"), "{ not json");
+    RestoreResult? d4 = null;
+    string d4Threw = "";
+    try { d4 = d4Store.Restore("Broken", Path.Combine(aMods, "Broken"), false); }
+    catch (Exception ex) { d4Threw = ex.GetType().Name + ": " + ex.Message; }
+    Check("dc4-unreadable-manifest-reported", d4Threw == "" && d4!.Errors.Count == 1 && d4.Errors[0].Contains("unreadable"), d4Threw + (d4 is null ? "" : Lines(d4)));
+    Check("dc4-unreadable-manifest-kept", File.Exists(Path.Combine(d4Store.Root, "Broken", "manifest.json")) && d4Store.List() is [{ ModDir: "Broken" }]);
+
+    // DC-5: a junction or symbolic link inside a mod must never let a write land outside the mod folder.
+    var outside = Path.Combine(scratch, "outside");
+    Directory.CreateDirectory(outside);
+    var probeLink = Path.Combine(scratch, "probe-link");
+    var linkKind = MakeDirLink(probeLink, outside);
+    if (linkKind is null)
+    {
+        Console.WriteLine("  SKIP dc5/dc6-link checks: this OS refused to create both a symbolic link and a junction");
+    }
+    else
+    {
+        RemoveLink(probeLink);
+        Console.WriteLine($"  links made as: {linkKind}");
+        var outsideTex = Path.Combine(outside, "d.tex");
+
+        // Scan: a texture reached through a link is not planned.
+        var (_, l5aFolder, _, l5aOrig) = FreshMod("L5aMod");
+        Directory.Delete(Path.Combine(l5aFolder, "t"), true);
+        File.WriteAllBytes(outsideTex, l5aOrig);
+        MakeDirLink(Path.Combine(l5aFolder, "t"), outside);
+        var l5aScan = ModScanner.Scan(aMods, "L5aMod", "L5aMod", CancellationToken.None);
+        Check("dc5-scan-skips-linked", l5aScan.Textures.Count == 0 && l5aScan.Problems.Any(p => p.Contains("link")), string.Join(" | ", l5aScan.Problems));
+        RemoveLink(Path.Combine(l5aFolder, "t"));
+
+        // Apply: the folder became a link after the preview (same size and time, so "unchanged" passes).
+        var l5Store = new BackupStore(Path.Combine(scratch, "l5backups"));
+        var (l5bPlan, l5bFolder, l5bFile, l5bOrig) = FreshMod("L5bMod");
+        File.WriteAllBytes(outsideTex, l5bOrig);
+        File.SetLastWriteTimeUtc(outsideTex, File.GetLastWriteTimeUtc(l5bFile));
+        Directory.Move(Path.Combine(l5bFolder, "t"), Path.Combine(l5bFolder, "t-real"));
+        MakeDirLink(Path.Combine(l5bFolder, "t"), outside);
+        var l5bOut = (await Applier.ApplyAsync(l5bPlan, l5bFolder, l5Store, conv, staging, null, CancellationToken.None)).Files.Single();
+        Check("dc5-apply-refuses-linked", !l5bOut.Written && File.ReadAllBytes(outsideTex).SequenceEqual(l5bOrig) && l5Store.Load("L5bMod") is null, l5bOut.Message);
+        RemoveLink(Path.Combine(l5bFolder, "t"));
+
+        // Restore: the folder became a link after the mod was compressed; the file behind it holds our output.
+        var (l5cPlan, l5cFolder, l5cFile, _) = FreshMod("L5cMod");
+        Check("dc5-restore-setup", (await Applier.ApplyAsync(l5cPlan, l5cFolder, l5Store, conv, staging, null, CancellationToken.None)).Written == 1);
+        File.Copy(l5cFile, outsideTex, overwrite: true);
+        var ours = File.ReadAllBytes(outsideTex);
+        Directory.Move(Path.Combine(l5cFolder, "t"), Path.Combine(l5cFolder, "t-real"));
+        MakeDirLink(Path.Combine(l5cFolder, "t"), outside);
+        var l5cr = l5Store.Restore("L5cMod", l5cFolder, force: true);
+        Check("dc5-restore-refuses-linked", l5cr.Restored == 0 && l5cr.Errors.Any(e => e.Contains("link")) && File.ReadAllBytes(outsideTex).SequenceEqual(ours), Lines(l5cr));
+        RemoveLink(Path.Combine(l5cFolder, "t"));
+    }
+
+    // DC-6: containment checks see through drive roots, \\?\ spellings, links, 8.3 names and UNC admin shares.
+    Check("dc6-drive-root-inside", BackupFolder.IsInside(@"E:\Backups", @"E:\") && BackupFolder.IsInside(@"E:\", @"E:\") && !BackupFolder.IsInside(@"F:\x", @"E:\"));
+    Check("dc6-drive-root-place", BackupFolder.CheckPlace(@"E:\Backups", [("the game folder", @"E:\")]) is not null);
+    Directory.CreateDirectory(fakeMods);
+    Directory.CreateDirectory(fakeGame);
+    Check("dc6-long-prefix", Place(@"\\?\" + Path.Combine(fakeMods, "b")) is not null, Place(@"\\?\" + Path.Combine(fakeMods, "b")) ?? "accepted");
+    var modsLink = Path.Combine(scratch, "ModsLink");
+    if (MakeDirLink(modsLink, fakeMods) is not null)
+    {
+        Check("dc6-link-into-mods", Place(Path.Combine(modsLink, "b")) is not null, Place(Path.Combine(modsLink, "b")) ?? "accepted");
+        RemoveLink(modsLink);
+    }
+
+    var shortGame = TestNative.ShortPath(fakeGame);
+    if (shortGame is not null && !string.Equals(shortGame, fakeGame, StringComparison.OrdinalIgnoreCase))
+        Check("dc6-short-name", Place(Path.Combine(shortGame, "x")) is not null, $"{shortGame}: {Place(Path.Combine(shortGame, "x")) ?? "accepted"}");
+    else
+        Console.WriteLine("  SKIP dc6-short-name: this volume gives no 8.3 name for the test folder");
+
+    var full = Path.GetFullPath(scratch);
+    var uncScratch = full.Length > 3 && full[1] == ':' ? $@"\\localhost\{full[0]}$\{full[3..]}" : null;
+    var uncOk = uncScratch is not null && Directory.Exists(uncScratch);
+    if (uncOk)
+        Check("dc6-unc-admin-share", Place(Path.Combine(uncScratch!, "XIVMods", "b")) is not null, Place(Path.Combine(uncScratch!, "XIVMods", "b")) ?? "accepted");
+    else
+        Console.WriteLine("  SKIP dc6-unc-admin-share / dc7-unc: \\\\localhost admin share not reachable");
+    Check("dc6-outside-still-ok", Place(Path.Combine(scratch, "DCBackups2")) is null && Place(fakeMods + "2") is null, Place(Path.Combine(scratch, "DCBackups2")) ?? "");
+
+    // DC-7: free space is read for the folder itself (UNC paths, links to other drives), and failure is not "0 free".
+    if (uncOk)
+    {
+        var uf = DiskSpace.FreeBytes(uncScratch!, out var ue);
+        Check("dc7-unc-free-space", uf > 0, ue ?? $"{uf}");
+    }
+
+    Check("dc7-unreadable-is-unknown", DiskSpace.FreeBytes(Path.Combine(aFile, "sub"), out var de) is null && de is not null, $"{de}");
+    var otherDrive = DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed).Select(d => d.RootDirectory.FullName)
+                              .FirstOrDefault(r => !string.Equals(Path.GetPathRoot(full), r, StringComparison.OrdinalIgnoreCase));
+    var driveLink = Path.Combine(scratch, "OtherDrive");
+    if (otherDrive is not null && MakeDirLink(driveLink, otherDrive) is not null)
+    {
+        try
+        {
+            var viaLink = DiskSpace.FreeBytes(driveLink, out var le) ?? -1;
+            var direct = new DriveInfo(otherDrive).AvailableFreeSpace;
+            var here = new DriveInfo(Path.GetPathRoot(full)!).AvailableFreeSpace;
+            if (Math.Abs(direct - here) > 1L << 30)
+                Check("dc7-link-to-other-drive", Math.Abs(viaLink - direct) < 256L << 20, $"{le} via link {viaLink}, {otherDrive} {direct}, here {here}");
+            else
+                Console.WriteLine("  SKIP dc7-link-to-other-drive: both drives have about the same free space");
+        }
+        finally
+        {
+            RemoveLink(driveLink);
+        }
+    }
+    else
+    {
+        Console.WriteLine("  SKIP dc7-link-to-other-drive: no second fixed drive, or no link");
+    }
+
+    // DC-8: a backup folder that cannot be found or read is not "empty"; changing it needs an explicit override.
+    var goneChosen = Path.Combine(scratch, "unplugged-drive", "Backups");
+    var gone = BackupFolder.Survey(goneChosen, BackupStore.ForChosenFolder(goneChosen));
+    Check("dc8-missing-folder-refused", BackupFolder.CanChange(gone.Count, gone.Problem, force: false)?.Contains("cannot be found") == true,
+          BackupFolder.CanChange(gone.Count, gone.Problem, force: false) ?? "allowed");
+    Check("dc8-missing-folder-override", BackupFolder.CanChange(gone.Count, gone.Problem, force: true) is null);
+    Check("dc8-backups-never-overridden", BackupFolder.CanChange(2, null, force: true) is not null && BackupFolder.CanChange(1, "x", force: true) is not null);
+    Check("dc8-no-folder-ok", BackupFolder.Survey(null, null) is (0, null));
+    var emptyChosen = Path.Combine(scratch, "EmptyChosen");
+    Directory.CreateDirectory(emptyChosen);
+    var empty = BackupFolder.Survey(emptyChosen, BackupStore.ForChosenFolder(emptyChosen));
+    Check("dc8-empty-folder-ok", empty is (0, null) && BackupFolder.CanChange(empty.Count, empty.Problem, force: false) is null);
+
+    // DC-10: Dispose on the framework thread never waits for a job that is waiting for the framework thread, and
+    // the job's token stays usable until the job ends.
+    var frameQueue = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+    Task OnTick(Action a)
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        frameQueue.Enqueue(() => { a(); tcs.TrySetResult(); });
+        return tcs.Task;
+    }
+
+    var runner = new JobRunner();
+    var jobSaw = "";
+    var jobEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    runner.Start(async ct =>
+    {
+        try
+        {
+            await OnTick(() => { });
+            SpinWait.SpinUntil(() => ct.IsCancellationRequested, 3000);
+            try { _ = ct.WaitHandle; jobSaw = ct.IsCancellationRequested ? "cancelled" : "running"; }
+            catch (ObjectDisposedException) { jobSaw = "disposed"; }
+        }
+        finally
+        {
+            jobEnded.TrySetResult();
+        }
+    });
+    await Task.Delay(100);
+    var sw = Stopwatch.StartNew();
+    runner.Dispose();
+    sw.Stop();
+    Check("dc10-dispose-does-not-block", sw.ElapsedMilliseconds < 1000, $"{sw.ElapsedMilliseconds} ms");
+    while (frameQueue.TryDequeue(out var queued))
+        queued();
+    await jobEnded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    Check("dc10-token-alive-until-job-ends", jobSaw == "cancelled", jobSaw);
+    Check("dc10-no-job-after-dispose", !runner.Start(_ => Task.CompletedTask));
+
+    // DC-11: Automatic waits until the new mod's folder stops changing, and gives up (asks) if it never does.
+    var settling = Path.Combine(scratch, "settling");
+    Directory.CreateDirectory(settling);
+    File.WriteAllText(Path.Combine(settling, "a.txt"), "1");
+    var busyDelays = 0;
+    var busyStable = await FolderWatch.WaitUntilStableAsync(settling, TimeSpan.FromSeconds(5), 2, 6, (_, _) =>
+    {
+        busyDelays++;
+        File.WriteAllText(Path.Combine(settling, $"f{busyDelays}.txt"), "x");
+        return Task.CompletedTask;
+    }, CancellationToken.None);
+    Check("dc11-changing-folder-not-stable", !busyStable && busyDelays == 6, $"{busyStable} after {busyDelays}");
+    var growDelays = 0;
+    var growStable = await FolderWatch.WaitUntilStableAsync(settling, TimeSpan.FromSeconds(5), 2, 4, (_, _) =>
+    {
+        growDelays++;
+        File.AppendAllText(Path.Combine(settling, "a.txt"), "more");
+        return Task.CompletedTask;
+    }, CancellationToken.None);
+    Check("dc11-growing-file-not-stable", !growStable, $"{growStable} after {growDelays}");
+    var quietDelays = 0;
+    var quietStable = await FolderWatch.WaitUntilStableAsync(settling, TimeSpan.FromSeconds(5), 2, 6, (_, _) => { quietDelays++; return Task.CompletedTask; }, CancellationToken.None);
+    Check("dc11-quiet-folder-stable", quietStable && quietDelays == 2, $"{quietStable} after {quietDelays}");
+    var lateDelays = 0;
+    var lateStable = await FolderWatch.WaitUntilStableAsync(settling, TimeSpan.FromSeconds(5), 2, 8, (_, _) =>
+    {
+        if (++lateDelays <= 3)
+            File.WriteAllText(Path.Combine(settling, $"late{lateDelays}.txt"), "x");
+        return Task.CompletedTask;
+    }, CancellationToken.None);
+    Check("dc11-settles-after-copy", lateStable && lateDelays == 5, $"{lateStable} after {lateDelays}");
+
     // ---- Optional: real .tex copies (never committed) -------------------------------------------------------------
     var realAt = Array.IndexOf(args, "--real");
     if (realAt >= 0 && realAt + 1 < args.Length && Directory.Exists(args[realAt + 1]))
@@ -592,6 +947,19 @@ finally
 
 Console.WriteLine(failures == 0 ? $"DataCompressor: {checks}/{checks} checks passed." : $"DataCompressor: {failures} of {checks} checks FAILED.");
 return failures == 0 ? 0 : 1;
+
+internal static class TestNative
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetShortPathNameW(string longPath, StringBuilder shortPath, uint size);
+
+    public static string? ShortPath(string path)
+    {
+        var sb = new StringBuilder(1024);
+        var n = GetShortPathNameW(path, sb, (uint)sb.Capacity);
+        return n == 0 || n > sb.Capacity ? null : sb.ToString();
+    }
+}
 
 /// <summary>Stands in for Penumbra's ConvertTextureFile: writes a regular BC7 .tex of the input's size with a full
 /// chain (Penumbra's level count), or a deliberate fault.</summary>

@@ -85,13 +85,20 @@ public sealed class BackupFile
     public string OriginalSha256 { get; set; } = string.Empty;
     public long WrittenSize { get; set; }
     public string? WrittenSha256 { get; set; }
+
+    /// <summary>What is being written right now: saved before the mod file is replaced, so a restore recognises the new
+    /// file even when a later step (reading it back, saving the index) fails.</summary>
+    public string? PendingSha256 { get; set; }
+
     public DateTime BackedUpUtc { get; set; }
 }
 
-/// <summary>A mod's backup: backups/&lt;mod folder&gt;/manifest.json plus files/&lt;path in the mod&gt;.</summary>
+/// <summary>A mod's backup: &lt;store&gt;/&lt;mod folder&gt;/manifest.json plus files/&lt;path in the mod&gt;. <see cref="Format"/>
+/// marks it as DataCompressor's: a manifest.json without it (another program's) is never read, listed or deleted.</summary>
 public sealed class BackupManifest
 {
-    public int Version { get; set; } = 1;
+    public string? Format { get; set; }
+    public int Version { get; set; } = 2;
     public string ModDir { get; set; } = string.Empty;
     public string ModName { get; set; } = string.Empty;
     public DateTime CreatedUtc { get; set; }
@@ -107,39 +114,84 @@ internal sealed record RestoreResult(int Restored, IReadOnlyList<string> Conflic
     public bool Complete => Conflicts.Count == 0 && Errors.Count == 0;
 }
 
-/// <summary>The original bytes of every texture DataCompressor changed, kept in the folder the user chose (one
-/// sub-folder per mod, each with its own manifest.json index) until the user restores or forgets them. Rules: the first backup of a file is the original and is never overwritten by a later run;
-/// a backup is complete (copied to ".partial", hash-checked, renamed) before the mod file is touched; a restore only
-/// writes over a file that still holds what DataCompressor wrote (or the original), unless forced.</summary>
-internal sealed class BackupStore(string root)
+/// <summary>The original bytes of every texture DataCompressor changed, kept in a "DataCompressor backups" sub-folder of
+/// the folder the user chose (one sub-folder per mod, each with its own manifest.json index) until the user restores or
+/// forgets them. Rules: only a manifest DataCompressor wrote (format marker, ModDir equal to its folder name) is treated
+/// as a backup, so other data in the chosen folder is never touched; the first backup of a file is the original and is
+/// never overwritten by a later run; a backup is complete (copied to ".partial", hash-checked, renamed) before the mod
+/// file is touched; a restore only writes over a file that still holds what DataCompressor wrote (or the original),
+/// unless forced; nothing is read or written through a junction or symbolic link.</summary>
+/// <param name="root">The store folder.</param>
+/// <param name="legacy">The first build's folder in pluginConfigs: its manifests have no format marker.</param>
+internal sealed class BackupStore(string root, bool legacy = false)
 {
     public const string PartialSuffix = ".partial";
+    public const string FormatId = "KosHome.DataCompressor.Backup";
+    public const string SubFolderName = "DataCompressor backups";
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
+    private enum State
+    {
+        Missing,
+        Ours,
+        Foreign,
+        Unreadable,
+    }
+
     public string Root { get; } = root;
+
+    public bool Legacy { get; } = legacy;
+
+    /// <summary>The store for a folder the user chose: its own sub-folder, so the rest of that folder is never scanned.</summary>
+    public static BackupStore ForChosenFolder(string chosen) => new(Path.Combine(chosen, SubFolderName));
+
+    /// <summary>Tests only: runs before each manifest save with what the save is for.</summary>
+    internal Action<string>? BeforeSave { get; set; }
 
     private string ModRoot(string modDir) =>
         ModScanner.IsPlainFolderName(modDir) ? Path.Combine(Root, modDir) : throw new ArgumentException($"bad mod folder name: {modDir}");
 
     private string ManifestPath(string modDir) => Path.Combine(ModRoot(modDir), "manifest.json");
 
-    private string FilePath(string modDir, string rel)
+    /// <summary>Where the backup copy of <paramref name="rel"/> lives.</summary>
+    public string BackupPath(string modDir, string rel)
     {
         var files = Path.Combine(ModRoot(modDir), "files") + Path.DirectorySeparatorChar;
         var contained = ModScanner.ContainedRel(files, rel) ?? throw new ArgumentException($"bad path: {rel}");
         return Path.Combine(files, contained.Replace('/', Path.DirectorySeparatorChar));
     }
 
-    public BackupManifest? Load(string modDir)
+    private (State State, BackupManifest? Manifest, string? Error) Read(string modDir)
     {
         var path = ManifestPath(modDir);
         if (!File.Exists(path))
-            return null;
-        return JsonSerializer.Deserialize<BackupManifest>(File.ReadAllBytes(path), Json);
+            return (State.Missing, null, null);
+        try
+        {
+            var m = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllBytes(path), Json);
+            if (m is null || m.Files is null || m.Files.Any(f => f is null))
+                return (State.Unreadable, null, "the index is empty or incomplete");
+            var ours = string.Equals(m.ModDir, modDir, StringComparison.OrdinalIgnoreCase) &&
+                       (m.Format == FormatId || (Legacy && m.Format is null));
+            return ours ? (State.Ours, m, null) : (State.Foreign, null, null);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return (State.Unreadable, null, ex.Message);
+        }
     }
 
-    private void Save(BackupManifest manifest)
+    /// <summary>The mod's backup index; null when there is none (or the manifest.json there is not DataCompressor's).
+    /// Throws when it is DataCompressor's but cannot be read.</summary>
+    public BackupManifest? Load(string modDir)
     {
+        var (state, manifest, error) = Read(modDir);
+        return state == State.Unreadable ? throw new InvalidDataException($"the backup index of {modDir} is unreadable: {error}") : manifest;
+    }
+
+    private void Save(BackupManifest manifest, string why)
+    {
+        BeforeSave?.Invoke(why);
         manifest.UpdatedUtc = DateTime.UtcNow;
         Directory.CreateDirectory(ModRoot(manifest.ModDir));
         AtomicFile.WriteAllBytes(ManifestPath(manifest.ModDir), JsonSerializer.SerializeToUtf8Bytes(manifest, Json));
@@ -159,37 +211,70 @@ internal sealed class BackupStore(string root)
     /// an existing entry is kept as it is (it holds the true original).</summary>
     public BackupFile EnsureBackup(string modDir, string modName, string modFolder, string rel)
     {
-        var manifest = Load(modDir) ?? new BackupManifest { ModDir = modDir, ModName = modName, CreatedUtc = DateTime.UtcNow };
+        var (state, manifest, error) = Read(modDir);
+        if (state == State.Foreign)
+            throw new IOException($"{ModRoot(modDir)} holds a manifest.json that DataCompressor did not write; nothing was backed up there");
+        if (state == State.Unreadable)
+            throw new InvalidDataException($"the backup index of {modDir} is unreadable ({error}); restore or forget this mod's backup first");
+        var isNew = manifest is null;
+        manifest ??= new BackupManifest { Format = FormatId, ModDir = modDir, ModName = modName, CreatedUtc = DateTime.UtcNow };
         var existing = manifest.Files.FirstOrDefault(f => string.Equals(f.Rel, rel, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
             return existing;
 
         var source = Path.Combine(modFolder, rel.Replace('/', Path.DirectorySeparatorChar));
-        var target = FilePath(modDir, rel);
+        var target = BackupPath(modDir, rel);
+        if (PathSafety.LinkBelow(modFolder, source) is not null || PathSafety.LinkBelow(Root, target) is not null)
+            throw new IOException($"{rel}: {PathSafety.LinkedMessage}");
+
+        // The index (with its marker) is written before the first backup file, so every file the store writes sits
+        // next to a manifest that says it is DataCompressor's.
+        if (isNew)
+            Save(manifest, "create");
+        var firstEntry = manifest.Files.Count == 0;
         var partial = target + PartialSuffix;
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var originalHash = AtomicFile.Sha256(source);
-        var size = new FileInfo(source).Length;
         try
         {
-            File.Copy(source, partial, overwrite: true);
-            using (var check = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                check.Flush(flushToDisk: true);
-            if (!string.Equals(AtomicFile.Sha256(partial), originalHash, StringComparison.Ordinal))
-                throw new IOException($"backup of {rel} does not match the original");
-            File.Move(partial, target, overwrite: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            var originalHash = AtomicFile.Sha256(source);
+            var size = new FileInfo(source).Length;
+            try
+            {
+                File.Copy(source, partial, overwrite: true);
+                using (var check = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    check.Flush(flushToDisk: true);
+                if (!string.Equals(AtomicFile.Sha256(partial), originalHash, StringComparison.Ordinal))
+                    throw new IOException($"backup of {rel} does not match the original");
+                File.Move(partial, target, overwrite: true);
+            }
+            catch
+            {
+                AtomicFile.TryDelete(partial);
+                throw;
+            }
+
+            var entry = new BackupFile { Rel = rel, OriginalSize = size, OriginalSha256 = originalHash, BackedUpUtc = DateTime.UtcNow };
+            manifest.ModName = modName;
+            manifest.Files.Add(entry);
+            Save(manifest, "backup");
+            return entry;
         }
         catch
         {
-            AtomicFile.TryDelete(partial);
+            // Nothing in the mod was touched yet; an index left with no files would only block a folder change.
+            if (firstEntry)
+                TryForgetQuietly(modDir);
             throw;
         }
+    }
 
-        var entry = new BackupFile { Rel = rel, OriginalSize = size, OriginalSha256 = originalHash, BackedUpUtc = DateTime.UtcNow };
-        manifest.ModName = modName;
-        manifest.Files.Add(entry);
-        Save(manifest);
-        return entry;
+    /// <summary>Notes the hash about to be written over the original, before the mod file is replaced.</summary>
+    public void RecordPending(string modDir, string rel, string sha256)
+    {
+        var manifest = Load(modDir) ?? throw new InvalidOperationException("no backup manifest");
+        var entry = manifest.Files.First(f => string.Equals(f.Rel, rel, StringComparison.OrdinalIgnoreCase));
+        entry.PendingSha256 = sha256;
+        Save(manifest, "pending");
     }
 
     /// <summary>Records what was written over the original, so a restore can tell our file from a later mod update.</summary>
@@ -199,29 +284,69 @@ internal sealed class BackupStore(string root)
         var entry = manifest.Files.First(f => string.Equals(f.Rel, rel, StringComparison.OrdinalIgnoreCase));
         entry.WrittenSize = size;
         entry.WrittenSha256 = sha256;
-        Save(manifest);
+        entry.PendingSha256 = null;
+        Save(manifest, "written");
     }
 
+    /// <summary>Whether <paramref name="sha256"/> is a file DataCompressor wrote for this entry.</summary>
+    public static bool IsOurs(BackupFile entry, string sha256) =>
+        string.Equals(sha256, entry.WrittenSha256, StringComparison.Ordinal) || string.Equals(sha256, entry.PendingSha256, StringComparison.Ordinal);
+
     /// <summary>Puts every backed-up original back. A file that changed since DataCompressor wrote it (a mod update)
-    /// is a conflict and is skipped unless <paramref name="force"/>. Entries restored are removed; when none remain, the
-    /// mod's backup folder goes too.</summary>
+    /// is a conflict and is skipped unless <paramref name="force"/>. The index is saved after each file, before its copy
+    /// is deleted, and a file that already holds the original counts as restored, so a restore that stopped half-way
+    /// can simply be run again. When no entries remain, the mod's backup folder goes too. Never throws for a bad
+    /// backup: problems come back in the result.</summary>
     public RestoreResult Restore(string modDir, string modFolder, bool force)
     {
-        var manifest = Load(modDir);
-        if (manifest is null)
-            return new RestoreResult(0, [], ["no backup for this mod"]);
+        State state;
+        BackupManifest? manifest;
+        string? error;
+        try
+        {
+            (state, manifest, error) = Read(modDir);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return new RestoreResult(0, [], [ex.Message]);
+        }
+
+        switch (state)
+        {
+            case State.Missing:
+                return new RestoreResult(0, [], ["no backup for this mod"]);
+            case State.Foreign:
+                return new RestoreResult(0, [], ["its manifest.json was not written by DataCompressor; left alone"]);
+            case State.Unreadable:
+                return new RestoreResult(0, [], [$"the backup index is unreadable ({error}); left alone"]);
+        }
 
         var conflicts = new List<string>();
         var errors = new List<string>();
         var restored = 0;
-        foreach (var entry in manifest.Files.ToList())
+        foreach (var entry in manifest!.Files.ToList())
         {
             try
             {
-                var backup = FilePath(modDir, entry.Rel);
+                var backup = BackupPath(modDir, entry.Rel);
                 var target = Path.Combine(modFolder, entry.Rel.Replace('/', Path.DirectorySeparatorChar));
+                if (PathSafety.LinkBelow(modFolder, target) is not null || PathSafety.LinkBelow(Root, backup) is not null)
+                {
+                    errors.Add($"{entry.Rel}: {PathSafety.LinkedMessage}");
+                    continue;
+                }
+
                 if (!File.Exists(backup))
                 {
+                    // A restore that stopped after putting this file back and deleting its copy, before the index was saved.
+                    if (File.Exists(target) && string.Equals(AtomicFile.Sha256(target), entry.OriginalSha256, StringComparison.Ordinal))
+                    {
+                        manifest.Files.Remove(entry);
+                        Save(manifest, "restore");
+                        restored++;
+                        continue;
+                    }
+
                     errors.Add($"{entry.Rel}: backup file missing");
                     continue;
                 }
@@ -235,9 +360,8 @@ internal sealed class BackupStore(string root)
                 if (File.Exists(target))
                 {
                     var now = AtomicFile.Sha256(target);
-                    var ours = entry.WrittenSha256 is not null && string.Equals(now, entry.WrittenSha256, StringComparison.Ordinal);
                     var original = string.Equals(now, entry.OriginalSha256, StringComparison.Ordinal);
-                    if (!ours && !original && !force)
+                    if (!IsOurs(entry, now) && !original && !force)
                     {
                         conflicts.Add($"{entry.Rel}: changed since DataCompressor wrote it");
                         continue;
@@ -264,32 +388,50 @@ internal sealed class BackupStore(string root)
                     continue;
                 }
 
+                // The index forgets the file before its copy is deleted: a stop in between leaves a spare copy, never
+                // an index entry without one.
                 manifest.Files.Remove(entry);
+                Save(manifest, "restore");
                 File.Delete(backup);
                 restored++;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
             {
                 errors.Add($"{entry.Rel}: {ex.Message}");
             }
         }
 
         if (manifest.Files.Count == 0)
-            Forget(modDir);
-        else
-            Save(manifest);
+        {
+            try
+            {
+                Forget(modDir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                errors.Add($"restored, but the empty backup folder could not be removed: {ex.Message}");
+            }
+        }
+
         return new RestoreResult(restored, conflicts, errors);
     }
 
-    /// <summary>Deletes a mod's backup: its compressed files become the only copy. Only what the store made is deleted
-    /// (the manifest and files/); the mod's folder goes only when nothing else is left in it, because the folder is
-    /// one the user chose and may hold files of his own.</summary>
-    public void Forget(string modDir)
+    /// <summary>Deletes a mod's backup: its compressed files become the only copy. Only a backup DataCompressor wrote is
+    /// deleted, and only what the store made (the manifest and files/); the mod's folder goes only when nothing else is
+    /// left in it. Returns false (and deletes nothing) when the folder's manifest is unreadable or not DataCompressor's.</summary>
+    public bool Forget(string modDir)
     {
         var dir = ModRoot(modDir);
         if (!Directory.Exists(dir))
-            return;
+            return true;
+        var (state, _, _) = Read(modDir);
+        if (state is State.Foreign or State.Unreadable)
+            return false;
+        if (state == State.Missing)
+            return true; // nothing of DataCompressor's here
         var files = Path.Combine(dir, "files");
+        if (PathSafety.LinkBelow(Root, files) is not null)
+            return false;
         if (Directory.Exists(files))
             Directory.Delete(files, recursive: true);
         var manifest = ManifestPath(modDir);
@@ -298,8 +440,22 @@ internal sealed class BackupStore(string root)
         AtomicFile.TryDelete(manifest + AtomicFile.TempSuffix);
         if (!Directory.EnumerateFileSystemEntries(dir).Any())
             Directory.Delete(dir);
+        return true;
     }
 
+    private void TryForgetQuietly(string modDir)
+    {
+        try
+        {
+            Forget(modDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>DataCompressor's backups in the store, plus a row for each one whose index cannot be read. Throws when the
+    /// store folder exists but cannot be listed (the caller must not mistake that for "no backups").</summary>
     public List<BackupSummary> List()
     {
         var list = new List<BackupSummary>();
@@ -308,17 +464,13 @@ internal sealed class BackupStore(string root)
         foreach (var dir in Directory.EnumerateDirectories(Root))
         {
             var name = Path.GetFileName(dir);
-            try
-            {
-                var m = Load(name);
-                if (m is null)
-                    continue;
-                list.Add(new BackupSummary(name, m.ModName, m.Files.Count, m.Files.Sum(f => f.OriginalSize), m.CreatedUtc, m.UpdatedUtc));
-            }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or ArgumentException)
-            {
+            if (!ModScanner.IsPlainFolderName(name))
+                continue;
+            var (state, m, _) = Read(name);
+            if (state == State.Ours)
+                list.Add(new BackupSummary(name, m!.ModName, m.Files.Count, m.Files.Sum(f => f.OriginalSize), m.CreatedUtc, m.UpdatedUtc));
+            else if (state == State.Unreadable)
                 list.Add(new BackupSummary(name, $"{name} (manifest unreadable)", 0, 0, DateTime.MinValue, DateTime.MinValue));
-            }
         }
 
         return list.OrderBy(b => b.UpdatedUtc).ToList();
@@ -326,8 +478,8 @@ internal sealed class BackupStore(string root)
 
     public long TotalBytes() => List().Sum(b => b.Bytes);
 
-    /// <summary>Removes ".partial" copies left by an interrupted backup, looking only in each mod's files/ folder (the
-    /// only place the store writes them). Finished backups and the user's own files are never touched here.</summary>
+    /// <summary>Removes ".partial" copies left by an interrupted backup, looking only in the files/ folder of each of
+    /// DataCompressor's own backups (the only place the store writes them). Nothing else is ever touched here.</summary>
     public int CleanPartials()
     {
         if (!Directory.Exists(Root))
@@ -335,8 +487,11 @@ internal sealed class BackupStore(string root)
         var removed = 0;
         foreach (var dir in Directory.EnumerateDirectories(Root))
         {
+            var name = Path.GetFileName(dir);
+            if (!ModScanner.IsPlainFolderName(name) || Read(name).State != State.Ours)
+                continue;
             var files = Path.Combine(dir, "files");
-            if (!Directory.Exists(files))
+            if (!Directory.Exists(files) || PathSafety.LinkBelow(Root, files) is not null)
                 continue;
             foreach (var file in Directory.EnumerateFiles(files, "*" + PartialSuffix, SearchOption.AllDirectories))
             {

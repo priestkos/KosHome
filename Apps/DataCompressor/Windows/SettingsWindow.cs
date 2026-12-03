@@ -67,7 +67,8 @@ internal sealed class SettingsWindow : Window
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Do nothing: new mods are left alone (default).\n" +
                              "Ask: a notification and a New installs row; you preview and compress it yourself.\n" +
-                             "Automatic: the one new mod is backed up and compressed about 15 seconds after install, no preview.\n" +
+                             "Automatic: the one new mod is backed up and compressed, no preview, once its files have stopped changing\n" +
+                             "(about 25 seconds after install at the earliest; if they are still changing after about a minute, it asks instead).\n" +
                              "Automatic needs a backup folder; without one it asks instead.");
         if (installChanged)
         {
@@ -82,7 +83,7 @@ internal sealed class SettingsWindow : Window
 
         if (confirmAutomatic)
         {
-            Kos.Callout("Automatic compresses each new mod, one mod per run, about 15 seconds after Penumbra installs it, with the rules above and " +
+            Kos.Callout("Automatic compresses each new mod, one mod per run, once Penumbra has finished writing its files, with the rules above and " +
                         "no preview. Originals are still backed up first, to your backup folder.", ImGuiColors.DalamudOrange);
             if (ImGui.Button("Turn on Automatic"))
             {
@@ -128,7 +129,8 @@ internal sealed class SettingsWindow : Window
     {
         Kos.Section("Backup folder");
         var folder = app.Config.BackupFolder;
-        ImGui.TextWrapped("Every original is copied here before its mod is changed, one sub-folder per mod. " +
+        ImGui.TextWrapped($"Every original is copied before its mod is changed, into a \"{BackupStore.SubFolderName}\" folder inside the folder you choose " +
+                          "(one sub-folder per mod); nothing else in your folder is touched. " +
                           "It must be outside the Penumbra mod folder, the game folder and the plugin's config folder.");
         var shown = folder ?? "(none chosen)";
         ImGui.SetNextItemWidth(-1);
@@ -136,29 +138,47 @@ internal sealed class SettingsWindow : Window
         if (folder is null)
             Kos.Callout("No backup folder: nothing can be compressed until you choose one. Scanning and previews still work.", ImGuiColors.DalamudOrange);
 
+        // Backups in the folder block a change outright. A folder that cannot be checked (unplugged drive, no access)
+        // blocks it too, unless the user Ctrl+clicks on purpose.
         var blocked = app.Busy ? "Wait for the running job to finish." : BackupFolder.CanChange(app.Backups.Count);
+        var cannotCheck = blocked is null && folder is not null ? app.BackupFolderProblem : null;
+        const string overrideTip = "The current folder cannot be checked for backups. Ctrl+click to change it anyway.";
         using (Dalamud.Interface.Utility.Raii.ImRaii.Disabled(blocked is not null))
         {
             if (ImGui.Button(folder is null ? "Choose folder..." : "Change folder..."))
             {
-                folderMessage = null;
-                fileDialog.OpenFolderDialog("Choose the DataCompressor backup folder", (ok, path) =>
+                if (cannotCheck is not null && !ImGui.GetIO().KeyCtrl)
                 {
-                    if (ok)
-                        folderMessage = app.SetBackupFolder(path) is { } why ? why : null;
-                }, folder, false);
+                    folderMessage = cannotCheck + BackupFolder.OverrideHint;
+                }
+                else
+                {
+                    var force = cannotCheck is not null;
+                    folderMessage = null;
+                    fileDialog.OpenFolderDialog("Choose the DataCompressor backup folder", (ok, path) =>
+                    {
+                        if (ok)
+                            folderMessage = app.SetBackupFolder(path, force) is { } why ? why : null;
+                    }, folder, false);
+                }
             }
 
+            if (cannotCheck is not null && ImGui.IsItemHovered())
+                ImGui.SetTooltip(overrideTip);
             if (folder is not null)
             {
                 ImGui.SameLine();
                 if (ImGui.Button("Clear"))
-                    folderMessage = app.SetBackupFolder(null);
+                    folderMessage = cannotCheck is not null && !ImGui.GetIO().KeyCtrl ? cannotCheck + BackupFolder.OverrideHint : app.SetBackupFolder(null, cannotCheck is not null);
+                if (cannotCheck is not null && ImGui.IsItemHovered())
+                    ImGui.SetTooltip(overrideTip);
             }
         }
 
         if (blocked is not null && folder is not null)
             ImGui.TextDisabled(blocked);
+        else if (cannotCheck is not null && folderMessage is null)
+            Kos.Callout(cannotCheck + BackupFolder.OverrideHint, ImGuiColors.DalamudOrange);
         if (folderMessage is not null)
             Kos.Callout(folderMessage, ImGuiColors.DalamudRed);
     }

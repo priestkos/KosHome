@@ -28,11 +28,9 @@ public sealed class DataCompressorPlugin : IKosApp
     private readonly WindowSystem windowSystem = new(AppId);
     private readonly MainWindow mainWindow;
     private readonly SettingsWindow settingsWindow;
-    private readonly CancellationTokenSource lifetime = new();
+    private readonly JobRunner runner = new(); // one job at a time; stopping never blocks the framework thread
     private readonly Queue<(string ModDir, DateTime At)> autoQueue = new(); // framework thread only
     private readonly object planLock = new(); // scans, plans and the exclusion lists: the job and the window both use them
-    private Task? job;
-    private CancellationTokenSource? jobCancel;
     private volatile bool disposed;
 
     public DataCompressorPlugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IChatGui chat,
@@ -53,8 +51,8 @@ public sealed class DataCompressorPlugin : IKosApp
 
         Home = Path.Combine(pi.GetPluginConfigDirectory(), AppId);
         // The first build kept backups here. Never used in game, but if an index turns up it is shown read-only with Restore.
-        OldStore = new BackupStore(Path.Combine(Home, "backups"));
-        Store = Config.BackupFolder is { } chosen ? new BackupStore(chosen) : null;
+        OldStore = new BackupStore(Path.Combine(Home, "backups"), legacy: true);
+        Store = Config.BackupFolder is { } chosen ? BackupStore.ForChosenFolder(chosen) : null;
         StagingDir = Path.Combine(Home, "staging");
         Penumbra = new PenumbraBridge(pi, framework, OnModAdded);
         AetherPressLoaded = CheckAetherPress();
@@ -76,8 +74,9 @@ public sealed class DataCompressorPlugin : IKosApp
 
     internal Configuration Config { get; }
 
-    /// <summary>The backups in the folder the user chose; null until he chooses one (nothing is compressed then).
-    /// Replaced only by <see cref="SetBackupFolder"/>, which refuses while it holds backups or a job runs.</summary>
+    /// <summary>The backups in the folder the user chose (in its "DataCompressor backups" sub-folder); null until he
+    /// chooses one (nothing is compressed then). Replaced only by <see cref="SetBackupFolder"/>, which refuses while it
+    /// holds backups or a job runs.</summary>
     internal BackupStore? Store { get; private set; }
 
     /// <summary>pluginConfigs/KosHome/DataCompressor/backups, where the first build kept backups: read-only, Restore only.</summary>
@@ -106,12 +105,15 @@ public sealed class DataCompressorPlugin : IKosApp
     /// <summary>Backups found in the old location (normally none).</summary>
     internal IReadOnlyList<BackupSummary> OldBackups { get; private set; } = [];
 
+    /// <summary>Why the chosen folder could not be checked at the last refresh (missing or unreadable), or null.</summary>
+    internal string? BackupFolderProblem { get; private set; }
+
     internal volatile string JobText = string.Empty;
     internal volatile string LastResult = string.Empty;
     internal int JobDone;
     internal int JobTotal;
 
-    internal bool Busy => job is { IsCompleted: false };
+    internal bool Busy => runner.Busy;
 
     public bool MainOpen => mainWindow.IsOpen;
 
@@ -137,7 +139,9 @@ public sealed class DataCompressorPlugin : IKosApp
     }
 
     /// <summary>Runs on the next framework tick; dropped (the task cancels) once the app is stopping.</summary>
-    private Task OnFramework(Action action) => framework.RunOnTick(action, cancellationToken: lifetime.Token);
+    private Task OnFramework(Action action) => framework.RunOnTick(action, cancellationToken: runner.Lifetime);
+
+    private Task<T> OnFramework<T>(Func<T> func) => framework.RunOnTick(func, cancellationToken: runner.Lifetime);
 
     internal string? CannotWriteReason()
     {
@@ -155,7 +159,7 @@ public sealed class DataCompressorPlugin : IKosApp
     // ---- Backup folder ---------------------------------------------------------------------------------------------
 
     /// <summary>Folders a backup folder must not be in: the Penumbra mod folder (from Penumbra's GetModDirectory), the
-    /// game install, and DataCompressor's own config folder (staging and the old backups).</summary>
+    /// game install, and DataCompressor's own config folder (staging and the old backups). Framework thread only (IPC).</summary>
     internal (string Label, string? Root)[] ForbiddenRoots() =>
     [
         ("the Penumbra mod folder", Penumbra.ModDirectory()),
@@ -181,14 +185,17 @@ public sealed class DataCompressorPlugin : IKosApp
     }
 
     /// <summary>Sets (or clears, with null) the backup folder after the checks. Returns why it was refused, or null.
-    /// Never moves files: a folder holding backups cannot be changed until they are restored or forgotten.</summary>
-    internal string? SetBackupFolder(string? path)
+    /// Never moves files: a folder holding backups cannot be changed until they are restored or forgotten, and one that
+    /// cannot be found or read only with <paramref name="force"/> (the user's Ctrl+click). Framework thread.</summary>
+    internal string? SetBackupFolder(string? path, bool force = false)
     {
         if (Busy)
             return "Wait for the running job to finish.";
-        var current = SafeList(Store);
-        if (BackupFolder.CanChange(current.Count) is { } blocked)
+        var (count, problem) = BackupFolder.Survey(Config.BackupFolder, Store);
+        if (BackupFolder.CanChange(count, problem, force) is { } blocked)
             return blocked;
+        if (problem is not null)
+            Log.Warning("DataCompressor: backup folder changed while the old one could not be checked: {Problem}", problem);
         if (path is null)
         {
             Config.BackupFolder = null;
@@ -200,7 +207,7 @@ public sealed class DataCompressorPlugin : IKosApp
                 return why;
             var full = Path.GetFullPath(path);
             Config.BackupFolder = full;
-            Store = new BackupStore(full);
+            Store = BackupStore.ForChosenFolder(full);
         }
 
         SaveConfig();
@@ -261,7 +268,7 @@ public sealed class DataCompressorPlugin : IKosApp
                 AetherPressLoaded = CheckAetherPress();
                 if (AetherPressLoaded && Busy)
                 {
-                    jobCancel?.Cancel();
+                    runner.Cancel();
                     LastResult = "Stopped: AetherPress was loaded. The file being written finished; the rest were left alone.";
                 }
             }
@@ -334,7 +341,7 @@ public sealed class DataCompressorPlugin : IKosApp
                         AskAbout(modDir, why);
                         break;
                     case InstallAction.Compress:
-                        // A short wait so Penumbra (or the user, for a mod made by hand) finishes with the folder first.
+                        // A first wait; the job then also waits until the folder has stopped changing.
                         autoQueue.Enqueue((modDir, DateTime.UtcNow.AddSeconds(15)));
                         break;
                 }
@@ -385,8 +392,21 @@ public sealed class DataCompressorPlugin : IKosApp
         StartJob($"New install: {name}", ct => ScanAndApplyAsync(root, modDir, name, ct));
     }
 
+    /// <summary>Automatic: compresses a new mod only once its folder has stopped changing (Penumbra may still be copying
+    /// or re-writing files, for example de-duplicating them); otherwise it falls back to Ask and says why.</summary>
     private async Task ScanAndApplyAsync(string root, string modDir, string name, CancellationToken ct)
     {
+        JobText = $"New install: waiting until {name} stops changing on disk";
+        var settled = await FolderWatch.WaitUntilStableAsync(Path.Combine(root, modDir), AutoCheckInterval, AutoStableChecks, AutoMaxChecks, Task.Delay, ct)
+                                       .ConfigureAwait(false);
+        if (!settled)
+        {
+            const string why = "Its files were still changing after about a minute, so it was not compressed automatically.";
+            await OnFramework(() => AskAbout(modDir, why)).ConfigureAwait(false);
+            LastResult = $"{name}: {why} Preview it under New installs.";
+            return;
+        }
+
         var scan = ModScanner.Scan(root, modDir, name, ct);
         ModPlan plan;
         lock (planLock)
@@ -401,18 +421,21 @@ public sealed class DataCompressorPlugin : IKosApp
         await ApplyPlanAsync(root, plan, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Automatic's stability check: the folder must look the same at 2 checks in a row, 5 s apart, within 12.</summary>
+    private static readonly TimeSpan AutoCheckInterval = TimeSpan.FromSeconds(5);
+
+    private const int AutoStableChecks = 2;
+    private const int AutoMaxChecks = 12;
+
     // ---- Jobs ------------------------------------------------------------------------------------------------------
 
     private bool StartJob(string title, Func<CancellationToken, Task> work)
     {
         if (Busy || disposed)
             return false;
-        jobCancel?.Dispose();
-        jobCancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        var token = jobCancel.Token;
         JobText = title;
         JobDone = JobTotal = 0;
-        job = Task.Run(async () =>
+        return runner.Start(async token =>
         {
             try
             {
@@ -426,7 +449,8 @@ public sealed class DataCompressorPlugin : IKosApp
             catch (Exception ex)
             {
                 LastResult = $"Failed: {ex.Message}";
-                Log.Error(ex, "DataCompressor job failed");
+                if (!disposed)
+                    Log.Error(ex, "DataCompressor job failed");
             }
             finally
             {
@@ -434,11 +458,10 @@ public sealed class DataCompressorPlugin : IKosApp
                 JobText = string.Empty;
                 RefreshBackups();
             }
-        }, CancellationToken.None);
-        return true;
+        });
     }
 
-    internal void CancelJob() => jobCancel?.Cancel();
+    internal void CancelJob() => runner.Cancel();
 
     /// <summary>Scans mods (read-only) and plans them with the current rules.</summary>
     internal bool StartScan(string title, string modsRoot, IReadOnlyList<(string Dir, string Name)> mods, bool replace) =>
@@ -517,22 +540,30 @@ public sealed class DataCompressorPlugin : IKosApp
 
         // The folder is checked again here: it may have been unplugged or become unwritable since it was chosen.
         var store = Store;
-        if (store is null || Config.BackupFolder is null)
+        var chosen = Config.BackupFolder;
+        if (store is null || chosen is null)
         {
             LastResult = "Nothing was written. " + BackupFolder.NoneChosenMessage;
             return;
         }
 
-        if (BackupFolder.Validate(store.Root, ForbiddenRoots()) is { } folderWhy)
+        // Penumbra's mod folder comes over IPC, so the forbidden list is read on the framework thread.
+        var forbidden = await OnFramework(ForbiddenRoots).ConfigureAwait(false);
+        if ((BackupFolder.CheckPlace(chosen, forbidden) ?? BackupFolder.Validate(store.Root, forbidden)) is { } folderWhy)
         {
             LastResult = $"Nothing was written. Backup folder: {folderWhy}";
             return;
         }
 
-        // Room for the backups: only originals not backed up yet count; free space is on the backup folder's drive.
+        // Room for the backups: only originals not backed up yet count; free space is measured on the backup folder.
         var needed = store.NewBackupBytes(plan);
         var largest = plan.Changes.Select(t => t.Entry.Size).DefaultIfEmpty(0).Max();
-        var free = FreeBytes(store.Root);
+        if (DiskSpace.FreeBytes(store.Root, out var spaceError) is not { } free)
+        {
+            LastResult = $"Nothing was written. Could not read the free space of the backup folder: {spaceError}";
+            return;
+        }
+
         var room = BackupStore.CheckRoom(store.TotalBytes(), needed, (long)Config.BackupCapGb << 30, free, largest);
         if (room is not null)
         {
@@ -562,14 +593,16 @@ public sealed class DataCompressorPlugin : IKosApp
             }
         }
 
-        foreach (var f in result.Files.Where(f => !f.Written))
-            Log.Warning("DataCompressor: {Mod}/{File} kept: {Why}", plan.Scan.ModName, f.Rel, f.Message);
+        foreach (var f in result.Files.Where(f => !f.Written || f.NeedsRestore))
+            Log.Warning("DataCompressor: {Mod}/{File} {State}: {Why}", plan.Scan.ModName, f.Rel, f.NeedsRestore ? "needs a restore" : "kept", f.Message);
         MergeScans([ModScanner.Scan(modsRoot, plan.Scan.ModDir, plan.Scan.ModName, CancellationToken.None)]);
 
         await OnFramework(() => Penumbra.Redraw(Config.Redraw)).ConfigureAwait(false);
         LastResult = $"{plan.Scan.ModName}: compressed {result.Written} texture(s), saved {Units.Bytes(result.Saved)}" +
-                     (result.Failed > 0 ? $"; {result.Failed} kept as they were (details in /xllog)." : ".");
-        Notify("DataCompressor", LastResult, result.Failed > 0 ? NotificationType.Warning : NotificationType.Success);
+                     (result.Failed > 0 ? $"; {result.Failed} kept as they were" : string.Empty) +
+                     (result.NeedsRestore > 0 ? $"; {result.NeedsRestore} replaced but not as planned, restore this mod" : string.Empty) +
+                     (result.Failed + result.NeedsRestore > 0 ? " (details in /xllog)." : ".");
+        Notify("DataCompressor", LastResult, result.Failed + result.NeedsRestore > 0 ? NotificationType.Warning : NotificationType.Success);
     }
 
     private string? CannotWriteReasonExceptBusy() =>
@@ -593,7 +626,16 @@ public sealed class DataCompressorPlugin : IKosApp
                 ct.ThrowIfCancellationRequested();
                 JobDone = i;
                 JobText = $"Restoring {i + 1}/{modDirs.Count}: {modDirs[i]}";
-                var r = store.Restore(modDirs[i], Path.Combine(modsRoot, modDirs[i]), force);
+                RestoreResult r;
+                try
+                {
+                    r = store.Restore(modDirs[i], Path.Combine(modsRoot, modDirs[i]), force);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    r = new RestoreResult(0, [], [ex.Message]); // one bad backup never stops the rest
+                }
+
                 restored += r.Restored;
                 conflicts += r.Conflicts.Count;
                 errors += r.Errors.Count;
@@ -617,19 +659,33 @@ public sealed class DataCompressorPlugin : IKosApp
             var store = Store;
             if (store is null)
                 return Task.CompletedTask;
+            int forgot = 0, left = 0;
             foreach (var d in modDirs)
             {
                 ct.ThrowIfCancellationRequested();
-                store.Forget(d);
+                if (store.Forget(d))
+                {
+                    forgot++;
+                }
+                else
+                {
+                    left++;
+                    Log.Warning("DataCompressor: {Dir} was not forgotten: its index is unreadable or not DataCompressor's", d);
+                }
             }
 
-            LastResult = $"Forgot {modDirs.Count} backup(s).";
+            LastResult = $"Forgot {forgot} backup(s)." +
+                         (left > 0 ? $" {left} left alone: its index could not be read as a DataCompressor backup (see /xllog)." : string.Empty);
             return Task.CompletedTask;
         });
 
     internal void RefreshBackups()
     {
-        Backups = SafeBackups();
+        if (disposed)
+            return;
+        var (backups, problem) = BackupFolder.SurveyList(Config.BackupFolder, Store);
+        Backups = backups;
+        BackupFolderProblem = problem;
         OldBackups = SafeList(OldStore);
     }
 
@@ -647,19 +703,6 @@ public sealed class DataCompressorPlugin : IKosApp
         {
             Log.Warning(ex, "DataCompressor: could not list backups");
             return [];
-        }
-    }
-
-    private static long FreeBytes(string path)
-    {
-        try
-        {
-            Directory.CreateDirectory(path);
-            return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace;
-        }
-        catch (Exception)
-        {
-            return 0;
         }
     }
 
@@ -686,26 +729,17 @@ public sealed class DataCompressorPlugin : IKosApp
         });
     }
 
+    /// <summary>Never waits (this runs on the framework thread, which a job may be waiting on): the job is cancelled and
+    /// ends on its own. A file in flight finishes its atomic replace; framework calls it queued are dropped by the
+    /// cancelled token; what it shares (tokens, the log, notifications) is guarded or disposed only after it ends.</summary>
     public void Dispose()
     {
         disposed = true;
         framework.Update -= OnUpdate;
         pi.ActivePluginsChanged -= OnActivePluginsChanged;
         commands.RemoveHandler(CommandName);
-        lifetime.Cancel();
-        try
-        {
-            // A file in flight finishes its atomic replace; cancellation stops the job between files.
-            // Framework calls it queued are dropped by the cancelled token, so this does not wait on this thread.
-            job?.Wait(TimeSpan.FromSeconds(5));
-        }
-        catch (AggregateException)
-        {
-        }
-
+        runner.Dispose();
         windowSystem.RemoveAllWindows();
         Penumbra.Dispose();
-        jobCancel?.Dispose();
-        lifetime.Dispose();
     }
 }
