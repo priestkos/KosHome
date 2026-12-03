@@ -30,6 +30,13 @@ public sealed class Configuration : IPluginConfiguration
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public Dictionary<ulong, string> RpNames { get; set; } = [];
 
+    /// <summary>Per character (content id): own continuation marker, and whether new drafts start whole-post OOC.</summary>
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public Dictionary<ulong, CharacterDefaults> PerCharacter { get; set; } = [];
+
+    /// <summary>Step mode prints "Posted 2 of 4" to the local Echo channel after each chunk. Off by default.</summary>
+    public bool StepEcho { get; set; }
+
     public string Continuation { get; set; } = " (c)";
     public int SpacingMs { get; set; } = 2500;
     public bool StepMode { get; set; }
@@ -68,6 +75,8 @@ public sealed class Configuration : IPluginConfiguration
         if (History.Count > MaxHistory) History.RemoveRange(MaxHistory, History.Count - MaxHistory);
         UserWords ??= [];
         RpNames ??= [];
+        PerCharacter ??= [];
+        foreach (var id in PerCharacter.Where(p => p.Value is null).Select(p => p.Key).ToList()) PerCharacter.Remove(id);
         Continuation ??= "";
         SpacingMs = Math.Clamp(SpacingMs, Outbox.MinSpacingMs, 10_000);
         ActiveDraft = Math.Clamp(ActiveDraft, 0, Drafts.Count - 1);

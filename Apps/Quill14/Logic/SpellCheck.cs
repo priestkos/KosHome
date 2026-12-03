@@ -126,6 +126,27 @@ public sealed partial class SpellChecker
     public static string ReplaceWord(string text, string wrong, string right) =>
         Regex.Replace(text, $@"(?<![A-Za-z']){Regex.Escape(wrong)}(?![A-Za-z'])", right.Replace("$", "$$"));
 
+    /// <summary>Where each whole-word, same-case occurrence starts (the matches ReplaceWord would change).</summary>
+    public static List<int> Occurrences(string text, string wrong) =>
+        wrong.Length == 0 ? [] : WholeWord(wrong).Matches(text).Select(m => m.Index).ToList();
+
+    /// <summary>Replaces only the occurrence starting at index, or returns null when that is no longer one (stale).</summary>
+    public static string? ReplaceAt(string text, int index, string wrong, string right) =>
+        index >= 0 && Occurrences(text, wrong).Contains(index) ? text[..index] + right + text[(index + wrong.Length)..] : null;
+
+    /// <summary>A one-line snippet around an occurrence, with … where text was cut off.</summary>
+    public static string Context(string text, int index, int length, int radius = 24)
+    {
+        var start = Math.Clamp(index - radius, 0, text.Length);
+        var end = Math.Clamp(index + length + radius, start, text.Length);
+        if (start > 0 && char.IsLowSurrogate(text[start])) start--;
+        if (end < text.Length && char.IsLowSurrogate(text[end])) end++;
+        var s = text[start..end].Replace('\r', ' ').Replace('\n', ' ');
+        return (start > 0 ? "…" : "") + s + (end < text.Length ? "…" : "");
+    }
+
+    private static Regex WholeWord(string wrong) => new($@"(?<![A-Za-z']){Regex.Escape(wrong)}(?![A-Za-z'])");
+
     /// <summary>The dictionary key: lowercase, possessive 's dropped, apostrophes removed (don't → dont).</summary>
     public static string Key(string word)
     {

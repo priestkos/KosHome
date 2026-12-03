@@ -36,8 +36,12 @@ public sealed class Plugin : IKosApp
     private readonly MainWindow window;
     private readonly Outbox outbox = new();
     private readonly Dictionary<string, string> lastPicks = [];
-    private (string Prefix, List<string> Bodies, HistoryEntry Entry)? pending;
+    private (PostTimeline Timeline, int[] Indices, bool Resend)? pending;
     private (HistoryEntry Entry, int Total)? inFlight; // the post the outbox is sending; goes to History when it ends
+    private PostTimeline? timeline; // the current (or last unfinished) post, chunk by chunk; session only
+    private bool resending, stepPost;
+    private readonly TellPartners partners = new();
+    private readonly Debouncer autosave = new(2000);
     private bool probeRequested;
     private string lastTellRaw = "";
     private volatile SpellChecker? spell;
@@ -106,6 +110,7 @@ public sealed class Plugin : IKosApp
 
     public void Dispose()
     {
+        if (autosave.Pending) SaveConfig(); // an edit made in the last 2 s
         commandManager.RemoveHandler(CommandName);
         framework.Update -= OnUpdate;
         clientState.Logout -= OnLogout;
@@ -124,6 +129,7 @@ public sealed class Plugin : IKosApp
 
     public void SaveConfig()
     {
+        autosave.Cancel();
         ConfigVersion++;
         AppConfig.Save(pluginInterface, "Quill14", Config);
     }
@@ -141,7 +147,22 @@ public sealed class Plugin : IKosApp
 
     /// <summary>Split preview for the window, cached so an unchanged draft is not re-split every frame.</summary>
     public SplitResult Split(string text, string prefix, bool wrapOoc) =>
-        splitCache.Get(text, prefix, Config.Markers, Config.Continuation, wrapOoc);
+        splitCache.Get(text, prefix, Config.Markers, Continuation, wrapOoc);
+
+    /// <summary>This character's own continuation marker, else the shared one.</summary>
+    public string Continuation => CharacterPrefs.Continuation(Config.PerCharacter, MyContentId, Config.Continuation);
+
+    /// <summary>A new draft, starting whole-post OOC when this character's default says so.</summary>
+    public Draft NewDraft(string name) => CharacterPrefs.NewDraft(Config.PerCharacter, MyContentId, name);
+
+    /// <summary>People who sent you a tell this session, newest first (not saved).</summary>
+    public IReadOnlyList<string> RecentTells => partners.All;
+
+    /// <summary>The post being checked or sent, or the last one that did not fully go out.</summary>
+    public PostTimeline? Timeline => pending?.Timeline ?? timeline;
+
+    /// <summary>The draft text changed: save 2 s after the last keystroke (and still on leaving the editor).</summary>
+    public void DraftEdited() => autosave.Touch(Environment.TickCount64);
 
     public IEnumerable<Template> VisibleTemplates =>
         Config.Templates.Where(t => t.CharacterId == 0 || t.CharacterId == MyContentId);
@@ -170,7 +191,7 @@ public sealed class Plugin : IKosApp
         if (prefix is null)
             return Fail(channel == Channel.Reply ? "No tell received since Quill loaded — nobody to reply to." : "Tell target must be Forename Surname@World.");
 
-        var split = Splitter.Split(text, prefix, Config.Markers, Config.Continuation, wrapOoc);
+        var split = Splitter.Split(text, prefix, Config.Markers, Continuation, wrapOoc);
         if (split.Problems.Count > 0) return Fail(split.Problems[0]);
         if (split.Chunks.Count == 0) return Fail("Nothing to send.");
         for (var i = 0; i < split.Chunks.Count; i++)
@@ -178,11 +199,25 @@ public sealed class Plugin : IKosApp
                 return Fail($"Chunk {i + 1} cannot be sent: it {why}.");
 
         var target = channel == Channel.Reply ? LastTellSender : channel == Channel.Tell ? tellTarget.Trim() : "";
-        pending = (prefix, split.Chunks, new HistoryEntry
+        var entry = new HistoryEntry
         {
             Text = text, Channel = channel, Target = target, WrapOoc = wrapOoc,
             SentUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-        });
+        };
+        pending = (new PostTimeline(prefix, split.Chunks, entry), Enumerable.Range(0, split.Chunks.Count).ToArray(), false);
+        return true;
+    }
+
+    /// <summary>
+    /// Sends one chunk of the last post again after it failed or was stopped: same prefix (a Reply stays locked to
+    /// its person), sanitiser-checked again, and through the outbox, so the spacing floor holds.
+    /// </summary>
+    public bool ResendChunk(int index)
+    {
+        LastError = null;
+        if (!clientState.IsLoggedIn) return Fail("Log in first: nothing is sent or held while logged out.");
+        if (timeline is not { } tl || !tl.CanResend(index, Busy)) return Fail("That chunk cannot be resent now.");
+        pending = (tl, [index], true);
         return true;
     }
 
@@ -202,6 +237,8 @@ public sealed class Plugin : IKosApp
     {
         var sent = outbox.Next;
         outbox.Stop();
+        timeline?.Drop();
+        resending = false;
         if (inFlight is not { } f) return;
         inFlight = null;
         if (HistoryLog.Record(Config.History, f.Entry, sent, f.Total, Configuration.MaxHistory)) SaveConfig();
@@ -265,14 +302,18 @@ public sealed class Plugin : IKosApp
         var payload = message.Sender.Payloads.OfType<PlayerPayload>().FirstOrDefault();
         // RowRef.Value throws on a bad row; an exception in a chat handler must never reach the game
         var sender = payload is { World.IsValid: true } ? $"{payload.PlayerName}@{payload.World.Value.Name.ExtractText()}" : null;
-        if (Channels.IsValidTarget(sender)) LastTellSender = sender!;
+        if (!Channels.IsValidTarget(sender)) return;
+        LastTellSender = sender!;
+        partners.Add(sender);
     }
 
     private void OnLogout(int type, int code)
     {
         EndPost();
         pending = null;
+        timeline = null; // never resend one character's post from the next one
         LastTellSender = "";
+        partners.Clear();
     }
 
     private void OnUpdate(IFramework _)
@@ -282,6 +323,8 @@ public sealed class Plugin : IKosApp
             probeRequested = false;
             Probe();
         }
+
+        if (autosave.Due(Environment.TickCount64)) SaveConfig();
 
         var betweenAreas = condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51];
         switch (SendGate.Decide(clientState.IsLoggedIn, betweenAreas))
@@ -298,34 +341,58 @@ public sealed class Plugin : IKosApp
         if (pending is { } p)
         {
             pending = null;
-            var dirty = p.Bodies.FindIndex(b => !IsClean(b));
+            // all or nothing: every chunk is checked before the first goes out
+            var dirty = Array.FindIndex(p.Indices, i => !IsClean(p.Timeline.Bodies[i]));
             if (dirty >= 0)
             {
-                LastError = $"Nothing sent: the game would change some characters in chunk {dirty + 1}.";
+                LastError = $"Nothing sent: the game would change some characters in chunk {p.Indices[dirty] + 1}.";
                 Alert(LastError);
                 return;
             }
 
-            if (outbox.Start(p.Bodies.Select(b => $"{p.Prefix} {b}").ToList(), Config.StepMode))
-                inFlight = (p.Entry, p.Bodies.Count);
+            var step = Config.StepMode && !p.Resend;
+            if (outbox.Start(p.Timeline.Load(p.Indices), step))
+            {
+                timeline = p.Timeline;
+                resending = p.Resend;
+                stepPost = step;
+                if (!p.Resend) inFlight = (p.Timeline.Entry, p.Timeline.Count);
+            }
         }
 
         if (outbox.Due(Environment.TickCount64, Config.SpacingMs + Random.Shared.Next(JitterMs)) is { } line)
         {
+            var slot = outbox.Next - 1; // Due counted the line it returned
             if (!Send(line))
             {
-                var sent = outbox.Next - 1; // Due counted the line that just failed
+                timeline?.MarkFailed(slot);
+                var chunk = (timeline?.ChunkAt(slot) ?? slot) + 1;
+                var wasResend = resending;
                 var total = outbox.Count;
                 var entry = inFlight;
                 inFlight = null;
+                resending = false;
                 outbox.Stop();
-                if (entry is { } f && HistoryLog.Record(Config.History, f.Entry, sent, total, Configuration.MaxHistory)) SaveConfig();
-                LastError = $"The chat box was not available: {sent} of {total} chunk(s) sent, the rest was not sent.";
+                timeline?.Drop();
+                if (!wasResend && entry is { } f && HistoryLog.Record(Config.History, f.Entry, slot, total, Configuration.MaxHistory)) SaveConfig();
+                LastError = wasResend
+                    ? $"The chat box was not available: chunk {chunk} was not sent."
+                    : $"The chat box was not available: {slot} of {total} chunk(s) sent, the rest was not sent.";
                 Alert(LastError);
             }
-            else if (!outbox.Active)
+            else
             {
-                EndPost(); // last chunk out
+                timeline?.MarkSent(slot);
+                if (resending)
+                {
+                    if (timeline is { } tl && HistoryLog.AfterResend(Config.History, tl.Entry, tl.SentCount, tl.Count, Configuration.MaxHistory)) SaveConfig();
+                }
+                else if (stepPost && Config.StepEcho && CharacterPrefs.StepEcho(outbox.Next, outbox.Count) is { } echo)
+                {
+                    Alert(echo); // local Echo only, never sent
+                }
+
+                if (!outbox.Active) EndPost(); // last chunk out
             }
         }
     }
@@ -337,9 +404,11 @@ public sealed class Plugin : IKosApp
         Alert($"Last tell sender: \"{LastTellSender}\" (raw sender text \"{lastTellRaw}\"). Target: \"{Context().Target}\". Me: \"{Me}\".");
         Alert($"Draft \"{d.Name}\": channel {Channels.Label(d.Channel)}, prefix {prefix ?? "(none — target invalid)"}.");
         if (prefix is null) return;
-        var split = Splitter.Split(d.Text, prefix, Config.Markers, Config.Continuation, d.WrapOoc);
+        var split = Splitter.Split(d.Text, prefix, Config.Markers, Continuation, d.WrapOoc);
         for (var i = 0; i < split.Chunks.Count; i++)
             Alert($"Chunk {i + 1}/{split.Chunks.Count}: {Splitter.Bytes(prefix) + 1 + Splitter.Bytes(split.Chunks[i])} bytes, sanitiser {(IsClean(split.Chunks[i]) ? "clean" : "WOULD CHANGE IT")}.");
+        // unverified until run in game: whether the chat sanitiser keeps typographic quotes, dashes and ellipses
+        Alert($"Sanitiser on typographic characters: {string.Join(", ", SmartQuotes.Chars.Select(c => $"{c} {(IsClean(c.ToString()) ? "kept" : "WOULD CHANGE")}"))}.");
         Alert($"Spell check: {(spell is { } s ? $"{s.Count} words loaded" : SpellLoadFailed ? "failed to load" : "loading")}.");
     }
 

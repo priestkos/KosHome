@@ -45,7 +45,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head: separate heights for you (and you mounted), other players and NPCs; pick who it applies to (you, party, alliance, friends, other players, NPCs, optionally not your minion); settings per character if you want them. |
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
-| Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |
+| Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending; a recent-tells picker, undo, plain quotes and a per-chunk timeline with resend. |
 | VenueLedger | Every venue you know, on one clock. |
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat. |
 

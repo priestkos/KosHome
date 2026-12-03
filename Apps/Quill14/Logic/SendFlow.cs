@@ -33,6 +33,19 @@ public static class HistoryLog
         while (history.Count > max) history.RemoveAt(history.Count - 1);
         return true;
     }
+
+    /// <summary>
+    /// After a chunk of an ended post was resent: updates that post's History entry in place, or records it when
+    /// nothing of it had gone out before (it was never recorded). Returns whether History changed.
+    /// </summary>
+    public static bool AfterResend(List<HistoryEntry> history, HistoryEntry entry, int sentCount, int total, int max)
+    {
+        if (sentCount <= 0) return false;
+        if (!history.Contains(entry)) return Record(history, entry, sentCount, total, max);
+        entry.Chunks = total;
+        entry.ChunksSent = Math.Min(sentCount, total);
+        return true;
+    }
 }
 
 /// <summary>
