@@ -96,10 +96,12 @@ never acts for you.
   *Short* is the header only.
 - **Lock** — locked, the overlay is docked to the right edge, clicks pass through and the tab follows the current
   (Spectral during one, else All); unlocked, drag it (the spot is saved relative to the right edge) and pick tabs.
-- **Departure alarm** (off by default) — N minutes before each departure (default 5), once per departure: a chat line,
+- **Departure alarm** (off by default) — N minutes before boarding opens (default 5), once per departure: a chat line
+  ("boarding opens in 5 min (14:00, closes 14:15)"),
   a toast and optionally one of the game's chat sounds. Per ship: never, every departure, only routes worth boarding,
   or only routes you tick.
-- **The app window** lists the next twelve departures of both ships with their paths and tags.
+- **The app window** lists the next twelve departures of both ships (the *Boarding* column is when boarding opens)
+  with their paths and tags.
 - **Names come from the game** (Item, PlaceName, IKDRoute and mission sheets) in the client's language. The data file
   `Apps/OceanFishing/Data/ocean-fishing.json` holds item ids only. It is generated outside this repo from the
   ocean-fishing project's data (the community Ocean Fishing Spreadsheet, Teamcraft bite times, the legacy tracker) and
@@ -118,8 +120,11 @@ Shrinks the textures of installed Penumbra mods, after a preview, with a backup 
 - **Backup folder first.** Settings > *Backup folder* opens a folder picker; the path is shown read-only. Until you
   choose one, nothing can be compressed (scanning and previews still work). The folder must be a full path, creatable
   and writable (a probe file is written and deleted), and outside the Penumbra mod folder (from Penumbra's
-  `GetModDirectory`), the game install and `pluginConfigs/KosHome/DataCompressor`. It cannot be changed or cleared while
-  it holds backups ("Restore or forget the N backups first"); files are never moved.
+  `GetModDirectory`), the game install and `pluginConfigs/KosHome/DataCompressor`; links, drive roots and `\\?\`, UNC or
+  short-name spellings of those folders are resolved before the check. Backups go into a `DataCompressor backups`
+  sub-folder of it, and nothing else in your folder is read or touched. It cannot be changed or cleared while it holds
+  backups ("Restore or forget the N backups first"); files are never moved. If the folder cannot be found or read (an
+  unplugged drive), the change is refused too, because its backups cannot be counted; Ctrl+click overrides that.
 - **Scan first, write later.** *Scan what I'm wearing* (the mods supplying your character's loaded textures, from
   Penumbra's resource paths), *Scan all mods*, or one mod from a list. Scanning only reads. The preview lists every
   texture with its role, current format, size and file size, what it would become, the saving, and why a texture is
@@ -128,7 +133,9 @@ Shrinks the textures of installed Penumbra mods, after a preview, with a backup 
   first, with the mod's totals and the backup space it needs. For each file: check it has not
   changed since the scan, build the new texture outside the mod, check it, copy the original to the backup store and
   check the copy's hash, then replace the mod file in one step (write to `<file>.dcomp-new`, flush, rename over the
-  file). A file that fails at any step keeps its original. Penumbra then reloads the mod, and you are redrawn.
+  file). A file that fails at any step keeps its original; if the written file does not read back as built, the
+  original is put back, and the result says which files need a restore. Penumbra then reloads the mod, and you are
+  redrawn.
 - **What changes.** Plain BGRA diffuse and normal textures become BC7 (a quarter of the size) when the role's rule says so; Penumbra does
   the conversion through its own `ConvertTextureFile` IPC, so nothing is bundled. Textures already block-compressed
   (BC1-BC7) are never re-encoded. A size limit drops the largest stored mip levels, so the smaller copies the author
@@ -136,19 +143,22 @@ Shrinks the textures of installed Penumbra mods, after a preview, with a backup 
   anyway (Penumbra then builds the levels). BC results need both sides a multiple of 4.
 - **What is never touched:** masks (`_m`, `_mask`, legacy `_s`) are always kept uncompressed, at any size, with no
   setting to change it; ID maps (`_id`), anything outside `chara/` (UI, VFX, world), files no option redirects
-  to, textures with an irregular mip table, and, while *Protect body* is on (default), `chara/human/...` and custom body
+  to, textures with an irregular mip table, any file reached through a junction or symbolic link inside the mod (it
+  could be outside the mod folder), and, while *Protect body* is on (default), `chara/human/...` and custom body
   paths (skin, face, hair, tails). Role comes from the game path the mod redirects to the file: `_d`/`_base` diffuse,
   `_n`/`_norm` normal, `_m`/`_mask`/`_s` mask.
-- **Backups:** `<your backup folder>/<mod folder>/`, one per mod with its own `manifest.json` index and `files/`,
+- **Backups:** `<your backup folder>/DataCompressor backups/<mod folder>/`, one per mod with its own `manifest.json`
+  index (marked as DataCompressor's; a folder without that mark is never listed, restored, cleaned or deleted) and `files/`,
   holding the true originals (a later run never overwrites them), so one mod's backup can be restored or deleted on
   its own. *Restore* per mod or *Restore all*; a file changed since DataCompressor wrote it (a mod update) is skipped
-  unless you press *Restore anyway*. *Forget...* deletes only that mod's index and files (anything else you keep in
+  unless you press *Restore anyway*. A restore cut off by a crash picks up where it stopped. *Forget...* deletes only that mod's index and files (anything else you keep in
   its folder stays). The cap (default 25 GB, for the whole folder) refuses a run that would pass it, and free space is
   checked on the backup folder's drive; *Forget oldest to fit the cap...* lists what it would delete first. Backups
   found in the old location (`pluginConfigs/KosHome/DataCompressor/backups`) are listed read-only with *Restore*.
 - **Exclusions:** a *Skip* tick per texture and *Never compress this mod*, both saved.
 - **New installs:** *Do nothing* (default), *Ask* (a notification and a *New installs* tab with Preview), or
-  *Automatic* (opt-in, with its own confirmation; backs up, then compresses that one mod ~15 s after the install).
+  *Automatic* (opt-in, with its own confirmation; backs up, then compresses that one mod once its files have stopped
+  changing, at the earliest about 25 s after the install; if they are still changing after about a minute, it asks).
   Automatic needs a backup folder: without one it behaves as *Ask* and the notification says why.
 - **One job at a time**, off the game's main thread, with a progress bar and *Cancel* (takes effect between files).
 - **AetherPress still loaded:** previews work, but nothing is written, and a running job stops if AetherPress loads.
@@ -208,7 +218,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/ofish` | Ocean Fishing voyage list; `mode boat\|always\|every [minutes]\|off`, `lock`, `unlock`, `short`, `full`, `alarm [on\|off\|test]`, `probe`, `config` |
 | `/quill` | Quill14; `<template>` inserts it, `send <template>`, `ooc <text>`, `next`, `stop`, `probe` |
 | `/venue` | VenueLedger; `copy`, `export`, `list`, `help` |
-| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `8pm JST` / `20:00 ET` reads the time in that zone (a label from your list, or a common name; one that could mean several zones, like `CST`, is refused); `noon`, `midnight`, `in 2h`, `in 1h30m`, `830pm`, `8.30pm`, `20.30`; `ET 20:00` is Eorzea time (the next time it comes round); a setting rolls a time already past today to tomorrow (off by default); `now`, `config`, `help` |
+| `/tz [time]` | WorldClock14; a time is converted and copied, and the full date read plus the copied line are echoed in your own chat log (never sent); `07/10` is read day/month or month/day as set in `/tzconfig` (Auto follows your system date format); `8pm JST` / `20:00 ET` reads the time in that zone (a label from your list, or a common name; one that could mean several zones, like `CST`, is refused); `8pm JST tomorrow` / `20:00 ET wed` (date words after the zone); `noon`, `midnight`, `midnight tonight` (the end of today; `tonight 1am` is tomorrow's small hours), `in 2h`, `in 1h30m`, `830pm`, `8.30pm`, `20.30`; `ET 20:00` is Eorzea time (the next time it comes round); a setting rolls a time already past today to tomorrow (off by default); `now`, `config`, `help` |
 | `/tzconfig` | WorldClock14 settings |
 
 The cog in `/xlplugins` opens KosHome Settings.
@@ -248,12 +258,12 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 ## Tests
 
 A host xUnit suite (75 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (191) and Quill14 (141);
-console checks for Character Sync (72), DataCompressor (199: tex header, roles, planner, mask rule, backup folder
-checks, per-mod backups and restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
-FrontlineAdvisor (185), GateAlert (183), KeyLock (65),
-Nameplate Offset (98), Ocean Fishing (149: the schedule against route.py for 301 departures per ship, card timing,
-alarm, worth-boarding tags, fish tabs, spectral clock, layout), VenueLedger (487), WorldClock14 (759,395) and
+defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (150);
+console checks for Character Sync (72), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
+checks, per-mod backups and restore, foreign folders left alone, links refused, resumable restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
+FrontlineAdvisor (185), GateAlert (196), KeyLock (65),
+Nameplate Offset (113), Ocean Fishing (162: the schedule against route.py for 301 departures per ship, card timing,
+alarm, worth-boarding tags, fish tabs, spectral clock, layout), VenueLedger (530), WorldClock14 (759,439) and
 Aetherpath (logic and maths). All fourteen run in CI before the build.
 
 ```

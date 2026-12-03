@@ -318,13 +318,13 @@
       plans.filter((p) => changes(p).length).map(row).join(""); // Show mods with nothing to do is off
   }
 
-  // Apps/OceanFishing/Windows/MainWindow.cs: heading, boarding line, StatusLine, the voyages table (Leaves 64 px,
+  // Apps/OceanFishing/Windows/MainWindow.cs: heading, boarding line, StatusLine, the voyages table (Boarding 72 px,
   // Indigo, Ruby), Settings and Test alarm. Rows come from Schedule.Upcoming / Worth.Tag run on the app's data file.
   function ofishBody(o) {
     const route = (r) => `<div class="of-accent">${esc(r[0])}</div><div class="wrap">${esc(r[1])}</div>${r[2] ? `<div class="of-gold">${esc(r[2])}</div>` : ""}`;
     return `<div class="of-accent" style="line-height:var(--line)">Ocean Fishing</div>` +
       `<div class="of-dim wrap">${esc(o.boarding)}</div><div class="of-dim wrap">${esc(o.status)}</div>` +
-      `<div class="of-table" style="height:${o.tableHeight}px"><table class="itable of"><tr><th style="width:64px">Leaves</th><th>Indigo</th><th>Ruby</th></tr>${o.voyages.map((v) =>
+      `<div class="of-table" style="height:${o.tableHeight}px"><table class="itable of"><tr><th style="width:72px">Boarding</th><th>Indigo</th><th>Ruby</th></tr>${o.voyages.map((v) =>
         `<tr><td>${esc(v[0])}</td><td>${route(v[1])}</td><td>${route(v[2])}</td></tr>`).join("")}</table><div class="scrollbar" style="top:23px;height:${o.thumb}px"></div></div>` +
       `<div class="row">${btn("Settings")}${btn("Test alarm")}</div>`;
   }
