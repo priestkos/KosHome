@@ -10,11 +10,11 @@ namespace KosHome.Apps.GateAlert;
 
 /// <summary>
 /// Hooks the chat log, recognises GATE announcements and hands the ones you care about
-/// to <see cref="GateAnnouncer"/>, then nags you a couple more times.
+/// to <see cref="GateAnnouncer"/>, then nags you a few more times. The decisions (one alert per slot,
+/// when reminders stop) live in <see cref="GateAlertTracker"/> so they are tested off-game.
 /// </summary>
 public sealed class GateWatcher : IDisposable
 {
-    private static readonly TimeSpan DuplicateWindow = TimeSpan.FromSeconds(10);
     private const int HistoryLimit = 8;
 
     private readonly IChatGui chatGui;
@@ -23,14 +23,10 @@ public sealed class GateWatcher : IDisposable
     private readonly IPluginLog log;
     private readonly Configuration configuration;
     private readonly GateAnnouncer announcer;
+    private readonly GateLexicon lexicon;
+    private readonly GateAlertTracker tracker = new();
 
     private readonly List<GateHistoryEntry> history = [];
-    private DateTime lastShoutAt = DateTime.MinValue;
-    private string lastShoutName = string.Empty;
-
-    private int repeatsRemaining;
-    private int repeatTotal = 1; // fixed at fire time so a mid-nag RepeatCount change can't print "-4/3"
-    private DateTime nextRepeatAt = DateTime.MaxValue;
 
     public GateWatcher(
         IChatGui chatGui,
@@ -38,7 +34,8 @@ public sealed class GateWatcher : IDisposable
         IFramework framework,
         IPluginLog log,
         Configuration configuration,
-        GateAnnouncer announcer)
+        GateAnnouncer announcer,
+        GateLexicon lexicon)
     {
         this.chatGui = chatGui;
         this.clientState = clientState;
@@ -46,11 +43,12 @@ public sealed class GateWatcher : IDisposable
         this.log = log;
         this.configuration = configuration;
         this.announcer = announcer;
+        this.lexicon = lexicon;
     }
 
-    public GateAnnouncement? LastAnnouncement { get; private set; }
+    public GateAnnouncement? LastAnnouncement => this.tracker.Last;
 
-    public int RepeatsRemaining => this.repeatsRemaining;
+    public int RepeatsRemaining => this.tracker.RepeatsRemaining;
 
     public IReadOnlyList<GateHistoryEntry> History => this.history;
 
@@ -80,7 +78,15 @@ public sealed class GateWatcher : IDisposable
                 .Concat(this.configuration.SelectedGates.Where(g => !string.IsNullOrWhiteSpace(g)))
                 .ToList();
 
-            if (!GateAnnouncementParser.TryParse(sender, text, out var announcement, extra))
+            var now = DateTime.UtcNow;
+            var kind = GateAnnouncementParser.Read(sender, text, now, out var announcement, extra, this.lexicon);
+            if (kind == GateYellKind.End)
+            {
+                this.tracker.OnEnd();
+                return;
+            }
+
+            if (announcement is null)
                 return;
 
             this.SeenCount++;
@@ -88,12 +94,11 @@ public sealed class GateWatcher : IDisposable
             if (!GateMatcher.ShouldAnnounce(announcement, this.configuration.ToSettings(this.clientState.TerritoryType)))
                 return;
 
-            // The attendant can repeat a line inside a window; don't double-shout.
-            if (string.Equals(announcement.GateName, this.lastShoutName, StringComparison.OrdinalIgnoreCase)
-                && DateTime.UtcNow - this.lastShoutAt < DuplicateWindow)
+            if (!this.tracker.TryStart(announcement, now, this.configuration.RepeatCount, this.configuration.RepeatIntervalSeconds))
                 return;
 
-            this.Fire(announcement, forced: false);
+            this.announcer.Announce(announcement, this.configuration, 1, this.tracker.RepeatTotal);
+            this.AddHistory(announcement, wasTest: false);
         }
         catch (Exception ex)
         {
@@ -116,61 +121,45 @@ public sealed class GateWatcher : IDisposable
         if (where.Length > 64)
             where = where[..64];
 
-        this.Fire(new GateAnnouncement(name, where, GateCatalog.AttendantSender, "test"), forced: true);
-    }
-
-    private void Fire(GateAnnouncement announcement, bool forced)
-    {
         // A test prints once and leaves the real alert's dedup and reminder state alone.
-        if (forced)
-        {
-            this.announcer.Announce(announcement, this.configuration, 1, 1);
-            this.AddHistory(announcement, forced);
-            return;
-        }
-
-        this.LastAnnouncement = announcement;
-        this.lastShoutName = announcement.GateName;
-        this.lastShoutAt = DateTime.UtcNow;
-
-        var total = this.repeatTotal = Math.Clamp(this.configuration.RepeatCount, 1, 10);
-        this.announcer.Announce(announcement, this.configuration, 1, total);
-
-        this.AddHistory(announcement, forced);
-
-        this.repeatsRemaining = total - 1;
-        this.nextRepeatAt = DateTime.UtcNow.AddSeconds(Math.Clamp(this.configuration.RepeatIntervalSeconds, 5, 300));
+        var announcement = new GateAnnouncement(name, where, GateCatalog.AttendantSender, "test");
+        this.announcer.Announce(announcement, this.configuration, 1, 1);
+        this.AddHistory(announcement, wasTest: true);
     }
 
-    private void AddHistory(GateAnnouncement announcement, bool forced)
+    private void AddHistory(GateAnnouncement announcement, bool wasTest)
     {
-        this.history.Insert(0, new GateHistoryEntry(announcement.GateName, announcement.DisplayLocation, DateTime.UtcNow, forced));
+        var name = announcement.IsGeneric ? string.Join(" / ", announcement.Candidates) : announcement.GateName;
+        this.history.Insert(0, new GateHistoryEntry(name, announcement.DisplayLocation, DateTime.UtcNow, wasTest));
         while (this.history.Count > HistoryLimit)
             this.history.RemoveAt(this.history.Count - 1);
     }
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        if (this.repeatsRemaining <= 0 || DateTime.UtcNow < this.nextRepeatAt)
-            return;
-
-        var announcement = this.LastAnnouncement;
-        if (announcement is null
-            || !GateMatcher.ShouldAnnounce(announcement, this.configuration.ToSettings(this.clientState.TerritoryType)))
+        try
         {
-            this.repeatsRemaining = 0;
-            return;
+            if (this.tracker.RepeatsRemaining <= 0)
+                return;
+
+            var settings = this.configuration.ToSettings(this.clientState.TerritoryType);
+            if (this.tracker.TryReminder(
+                    DateTime.UtcNow,
+                    a => GateMatcher.ShouldAnnounce(a, settings),
+                    this.configuration.RepeatIntervalSeconds,
+                    out var announcement,
+                    out var index,
+                    out var total))
+                this.announcer.Announce(announcement, this.configuration, index, total);
         }
-
-        var total = this.repeatTotal;
-        var index = total - this.repeatsRemaining + 1;
-        this.announcer.Announce(announcement, this.configuration, index, total);
-
-        this.repeatsRemaining--;
-        this.nextRepeatAt = DateTime.UtcNow.AddSeconds(Math.Clamp(this.configuration.RepeatIntervalSeconds, 5, 300));
+        catch (Exception ex)
+        {
+            this.tracker.Cancel();
+            this.log.Error(ex, "GateAlert: reminder failed");
+        }
     }
 
-    public void CancelRepeats() => this.repeatsRemaining = 0;
+    public void CancelRepeats() => this.tracker.Cancel();
 
     public void Dispose()
     {

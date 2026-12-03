@@ -40,7 +40,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Calc14 | A fast, pretty calculator. |
 | Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
-| Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. |
+| Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head. |
 | Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending. |

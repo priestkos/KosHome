@@ -13,6 +13,10 @@
   <ItemGroup>
     <Compile Include="../../Apps/GateAlert/Core/GateCatalog.cs" Link="Core/GateCatalog.cs" />
     <Compile Include="../../Apps/GateAlert/Core/GateAnnouncement.cs" Link="Core/GateAnnouncement.cs" />
+    <Compile Include="../../Apps/GateAlert/Core/GateLexicon.cs" Link="Core/GateLexicon.cs" />
+    <Compile Include="../../Apps/GateAlert/Core/GateSchedule.cs" Link="Core/GateSchedule.cs" />
+    <Compile Include="../../Apps/GateAlert/Core/GateAlertTracker.cs" Link="Core/GateAlertTracker.cs" />
+    <Compile Include="../../Apps/GateAlert/Core/EditCommit.cs" Link="Core/EditCommit.cs" />
   </ItemGroup>
 
 </Project>

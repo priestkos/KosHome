@@ -30,7 +30,7 @@ public sealed class GateAnnouncer(IChatGui chatGui, IToastGui toastGui, IPluginL
             ? $"GATE ALERT ({index}/{total}): "
             : "GATE ALERT: ";
 
-        var line = $"{prefix}\u2605 {announcement.GateName} \u2014 {announcement.DisplayLocation}";
+        var line = $"{prefix}\u2605 {announcement.PlainBody}";
         if (playful)
             line += $"  ({flavor ?? Flavors[random.Next(Flavors.Length)]})";
 
@@ -52,7 +52,7 @@ public sealed class GateAnnouncer(IChatGui chatGui, IToastGui toastGui, IPluginL
 
             builder.AddText(headline);
             builder.AddUiForegroundOff();
-            builder.AddText($" \u201c{announcement.GateName}\u201d is up \u2014 {announcement.DisplayLocation}");
+            builder.AddText($" {announcement.ChatBody}");
 
             if (configuration.PlayfulFlavor)
                 builder.AddItalics($"  ({Flavors[random.Next(Flavors.Length)]})");

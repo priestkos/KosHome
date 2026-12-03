@@ -156,11 +156,11 @@ public sealed class ConfigWindow : Window
 
         var custom = this.configuration.CustomGates;
         ImGui.SetNextItemWidth(-1);
-        if (ImGui.InputTextWithHint("##customgates", "extra names, comma separated", ref custom, 256))
-        {
+        var customChanged = ImGui.InputTextWithHint("##customgates", "extra names, comma separated", ref custom, 256);
+        if (customChanged)
             this.configuration.CustomGates = custom;
+        if (EditCommit.ShouldSave(customChanged, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit()))
             this.save();
-        }
     }
 
     private void DrawOutput()
@@ -207,11 +207,11 @@ public sealed class ConfigWindow : Window
 
         var keyValue = (int)this.configuration.AccentColorKey;
         ImGui.SetNextItemWidth(90);
-        if (ImGui.InputInt("##accentkey", ref keyValue))
-        {
+        var keyChanged = ImGui.InputInt("##accentkey", ref keyValue);
+        if (keyChanged)
             this.configuration.AccentColorKey = (ushort)Math.Clamp(keyValue, 0, 65535);
+        if (EditCommit.ShouldSave(keyChanged, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit()))
             this.save();
-        }
 
         ImGui.SameLine();
         ImGui.TextColored(Muted, "preview of the accent");

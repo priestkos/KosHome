@@ -20,13 +20,16 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>GATE names to watch when <see cref="AllGates"/> is off.</summary>
     public List<string> SelectedGates { get; set; } = [];
 
-    /// <summary>Extra names, comma separated, matched as case-insensitive substrings.</summary>
+    /// <summary>Extra names, comma separated, matched as case-insensitive whole words.</summary>
     public string CustomGates { get; set; } = string.Empty;
 
     /// <summary>Only shout while you are actually inside the Gold Saucer.</summary>
     public bool OnlyInGoldSaucer { get; set; } = true;
 
-    /// <summary>How many chat lines an alert produces, including the first.</summary>
+    /// <summary>
+    /// How many chat lines an alert produces, including the first. Reminders stop early when the attendant says
+    /// entries closed or the GATE ended, and never run past the next GATE slot (see GateAlertTracker).
+    /// </summary>
     public int RepeatCount { get; set; } = 3;
 
     /// <summary>Seconds between the reminder lines.</summary>
