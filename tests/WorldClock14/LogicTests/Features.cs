@@ -43,6 +43,9 @@ internal static partial class Program
         Guarded("F5 Discord timestamp copy", DiscordCopy);
         Guarded("F6 drag to reorder zones", DragToReorder);
         Guarded("F7 relative tooltip for a typed time", RelativeTooltip);
+        Guarded("R1 tonight means the coming night", TonightIsTheComingNight);
+        Guarded("R2 a passed time in today's spring-forward gap rolls to tomorrow", PastGapRolls);
+        Guarded("R3 a zone name may be followed by date words", ZoneThenDateWords);
     }
 
     /// <summary>An exception inside a section is one failure, not the end of the run.</summary>
@@ -446,5 +449,78 @@ internal static partial class Program
         Check("live rows have none", view.Relative, "");
         view.Update(t.AddSeconds(2), false, "banana", jst, zones, new FormatOptions(), new InputOptions());
         Check("a parse error has none", view.Relative, "");
+    }
+
+    // ---------------------------------------------------------------- review fixes R1-R3
+
+    private static void TonightIsTheComingNight()
+    {
+        var today = new DateTime(2026, 10, 7);
+        Check("midnight tonight is the end of today", Wall("midnight tonight", today), "2026-10-08 00:00");
+        Check("tonight midnight is the end of today", Wall("tonight midnight", today), "2026-10-08 00:00");
+        Check("tonight 1am is tomorrow's early hours", Wall("tonight 1am", today), "2026-10-08 01:00");
+        Check("1am tonight (word after the time)", Wall("1am tonight", today), "2026-10-08 01:00");
+        Check("tonight 12am is the end of today", Wall("tonight 12am", today), "2026-10-08 00:00");
+        Check("tonight 1:30 am", Wall("tonight 1:30 am", today), "2026-10-08 01:30");
+        Check("tonight 01:30 (24h, small hours) is tomorrow", Wall("tonight 01:30", today), "2026-10-08 01:30");
+        Check("tonight 05:59 is still tomorrow", Wall("tonight 05:59", today), "2026-10-08 05:59");
+        Check("tonight 0:00 is the end of today", Wall("tonight 0:00", today), "2026-10-08 00:00");
+        Check("tonight 130 (packed) is tomorrow", Wall("tonight 130", today), "2026-10-08 01:30");
+        Check("tonight 06:00 is today", Wall("tonight 06:00", today), "2026-10-07 06:00");
+        Check("tonight 22:30 is today", Wall("tonight 22:30", today), "2026-10-07 22:30");
+        Check("tonight 12:00 is today", Wall("tonight 12:00", today), "2026-10-07 12:00");
+        Check("tonight 2100 (packed) is today", Wall("tonight 2100", today), "2026-10-07 21:00");
+        Check("tonight noon is today", Wall("tonight noon", today), "2026-10-07 12:00");
+        Check("tonight 9pm is today", Wall("tonight 9pm", today), "2026-10-07 21:00");
+        Check("tonight 9 (bare hour) means 9pm", Wall("tonight 9", today), "2026-10-07 21:00");
+        Check("9 tonight (bare hour first) means 9pm", Wall("9 tonight", today), "2026-10-07 21:00");
+        Check("tonight 11 means 11pm", Wall("tonight 11", today), "2026-10-07 23:00");
+        Check("tonight 12 (bare) is noon", Wall("tonight 12", today), "2026-10-07 12:00");
+        Check("tonight 20 (bare, 24h) is today", Wall("tonight 20", today), "2026-10-07 20:00");
+        Check("today midnight is still the start of today", Wall("today midnight", today), "2026-10-07 00:00");
+        var alone = Wall("tonight", today);
+        Assert($"tonight alone asks for a time ({alone})", alone.StartsWith("parse error: ", StringComparison.Ordinal) && alone.Contains("time", StringComparison.Ordinal));
+
+        // Through the pipeline with next occurrence on: in the future, and not marked as rolled.
+        Check("on: midnight tonight is the coming midnight (IST)", Conv("midnight tonight", Morning, next: true), "2026-10-07 18:30");
+        Check("on: tonight 1am is tomorrow 01:00 IST", Conv("tonight 1am", Morning, next: true), "2026-10-07 19:30");
+        Check("off: midnight tonight is the same", Conv("midnight tonight", Morning), "2026-10-07 18:30");
+        Assert("tonight is never rolled", Result("tonight 1am", Morning, next: true) is { Rolled: false });
+        Check("tonight 1am JST is read in Tokyo", Conv("tonight 1am JST", Morning), "2026-10-07 16:00");
+    }
+
+    private static void PastGapRolls()
+    {
+        var et = TimeZoneEntry.Iana("ET", "America/New_York");
+        var springNoon = new DateTimeOffset(2026, 3, 8, 16, 0, 0, TimeSpan.Zero); // 12:00 EDT on 8 Mar, after the jump
+        Check("on: 02:30 (in today's gap, already past) rolls to 9 Mar", Conv("02:30", springNoon, et, next: true), "2026-03-09 06:30");
+        Assert("and says it rolled", Result("02:30", springNoon, et, next: true) is { Rolled: true });
+        var off = Conv("02:30", springNoon, et);
+        Assert($"off: still refused ({off})", off.Contains("doesn't exist", StringComparison.Ordinal));
+        var dated = Conv("today 02:30", springNoon, et, next: true);
+        Assert($"on: an explicit today in the gap is still refused ({dated})", dated.Contains("doesn't exist", StringComparison.Ordinal));
+        var beforeJump = new DateTimeOffset(2026, 3, 8, 6, 30, 0, TimeSpan.Zero); // 01:30 EST, the gap is still ahead
+        var ahead = Conv("02:30", beforeJump, et, next: true);
+        Assert($"on: a gap time still ahead today is refused ({ahead})", ahead.Contains("doesn't exist", StringComparison.Ordinal));
+    }
+
+    private static void ZoneThenDateWords()
+    {
+        Check("8pm JST tomorrow", Conv("8pm JST tomorrow", Morning), "2026-10-08 11:00");
+        Check("20:00 ET wed (New York's today)", Conv("20:00 ET wed", Morning), "2026-10-08 00:00");
+        Check("20:00 ET thu", Conv("20:00 ET thu", Morning), "2026-10-09 00:00");
+        Check("8pm JST next fri", Conv("8pm JST next fri", Morning), "2026-10-16 11:00");
+        Check("9am new york tomorrow (two-word label)", Conv("9am new york tomorrow", Morning,
+            zones: new List<TimeZoneEntry> { TimeZoneEntry.Iana("New York", "America/New_York") }), "2026-10-08 13:00");
+        Check("8pm JST 10/09 (a date after the zone)", Conv("8pm JST 10/09", Morning), "2026-10-09 11:00");
+        Assert("it was read in JST", Result("8pm JST tomorrow", Morning) is { ZoneFromInput: true } r && r.ReadIn.DisplayLabel == "JST");
+        var cst = Conv("8pm CST tomorrow", Morning);
+        Assert($"an ambiguous zone before a date word is still refused ({cst})", cst.Contains("Asia/Shanghai", StringComparison.Ordinal));
+        var xyz = Conv("8pm XYZ tomorrow", Morning);
+        Assert($"an unknown word before a date word is still named ({xyz})", xyz.StartsWith("error: ", StringComparison.Ordinal) && xyz.Contains("XYZ", StringComparison.Ordinal));
+        var odd = new List<TimeZoneEntry> { TimeZoneEntry.Iana("wed", "Asia/Tokyo") };
+        Check("a zone labelled wed still never eats a weekday", Conv("21:00 wed tomorrow", Morning, zones: odd), "error: I don't understand \"tomorrow\".");
+        var noTime = Conv("JST tomorrow", Morning);
+        Assert($"a zone and date with no time asks for one ({noTime})", noTime.StartsWith("error: ", StringComparison.Ordinal) && noTime.Contains("time", StringComparison.Ordinal));
     }
 }
