@@ -41,7 +41,7 @@ public static partial class Templates
             .Select(v => v[1..]).Distinct().ToList();
 
     /// <summary>
-    /// Resolves {me} {mefirst} {target} {targetfirst} {tell} {tellfirst}, {?fill-ins} and {a|b|c} choices.
+    /// Resolves {me} {mefirst} {target} {targetfirst} {tell} {tellfirst} {tellname}, {?fill-ins} and {a|b|c} choices.
     /// A choice avoids the option it picked last time (lastPicks is keyed by the choice text), so a reused
     /// line does not repeat itself. Unknown {words} are left as typed; an unavailable variable is left in
     /// place and reported in Missing so the caller can refuse to send it.
@@ -74,6 +74,7 @@ public static partial class Templates
                 "targetfirst" => First(ctx.Target),
                 "tell" => ctx.Tell,
                 "tellfirst" => First(ctx.Tell),
+                "tellname" => NameOnly(ctx.Tell),
                 _ => null,
             };
             return value is null ? m.Value : value.Length > 0 ? value : Missed(m.Value);
@@ -85,6 +86,13 @@ public static partial class Templates
             if (!missing.Contains(token)) missing.Add(token);
             return token;
         }
+    }
+
+    /// <summary>"Ann Lee@World" → "Ann Lee".</summary>
+    public static string NameOnly(string name)
+    {
+        var at = name.IndexOf('@');
+        return at >= 0 ? name[..at] : name;
     }
 
     /// <summary>"Ann Lee@World" → "Ann"; an RP alias with no space stays whole.</summary>

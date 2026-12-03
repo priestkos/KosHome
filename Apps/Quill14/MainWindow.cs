@@ -29,6 +29,11 @@ public sealed class MainWindow : Window
     private string? spellWord;
     private List<string> spellSuggestions = [];
     private (string Text, List<Misspelling> Found, List<string> Words) spellCache = ("\u0000", [], []);
+    private int spellOccurrence; // which occurrence "this one" replaces
+
+    // undo for the window's own edits (spell fix, marker wrap, plain quotes), per draft; session only
+    private readonly Dictionary<Draft, EditUndo> undos = [];
+    private Draft? editingDraft; // the draft the editor callback is working on
 
     // the draft tab bar opens on the saved active draft, not on tab 0
     private readonly DraftTabSync draftTabs = new();
@@ -135,7 +140,7 @@ public sealed class MainWindow : Window
 
             if (ImGui.TabItemButton("+", ImGuiTabItemFlags.Trailing))
             {
-                Config.Drafts.Add(new Draft { Name = $"Scene {Config.Drafts.Count + 1}" });
+                Config.Drafts.Add(plugin.NewDraft($"Scene {Config.Drafts.Count + 1}"));
                 plugin.SaveConfig();
             }
 
@@ -183,6 +188,7 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
             if (Channels.IsValidTarget(d.TellTarget)) ImGui.TextColored(ImGuiColors.HealerGreen, "ok");
             else ImGui.TextColored(ImGuiColors.DalamudRed, "needs Forename Surname@World");
+            DrawRecentTells(d);
         }
         else if (d.Channel == Channel.Reply)
         {
@@ -190,7 +196,30 @@ public sealed class MainWindow : Window
                 ImGui.TextUnformatted($"Reply → {plugin.LastTellSender} (locked for the whole post when you press Send)");
             else
                 ImGui.TextColored(ImGuiColors.DalamudYellow, "No tell received since Quill loaded — nobody to reply to yet.");
+            DrawRecentTells(d);
         }
+    }
+
+    // Reply partner picker: one of the last people who told you this session; the draft becomes a Tell to them.
+    private void DrawRecentTells(Draft d)
+    {
+        var recent = plugin.RecentTells;
+        if (recent.Count == 0) return;
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(150);
+        using (var combo = ImRaii.Combo("##recent", "Recent tells"))
+        {
+            if (combo)
+            {
+                foreach (var p in recent)
+                {
+                    if (!ImGui.Selectable(p, d.Channel == Channel.Tell && d.TellTarget == p)) continue;
+                    if (TellPartners.Pick(d, p)) plugin.SaveConfig();
+                }
+            }
+        }
+
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Pick someone who sent you a tell this session: this draft goes to them as a Tell. The list is not saved.");
     }
 
     private void DrawMarkerButtons(Draft d)
@@ -209,6 +238,44 @@ public sealed class MainWindow : Window
         var wrap = d.WrapOoc;
         var ooc = MarkerPair.OocOf(Config.Markers);
         if (ImGui.Checkbox($"Whole post OOC {ooc.Open}…{ooc.Close}", ref wrap)) { d.WrapOoc = wrap; plugin.SaveConfig(); }
+
+        ImGui.SameLine();
+        using (ImRaii.Disabled(!SmartQuotes.Has(d.Text)))
+        {
+            if (ImGui.SmallButton("Plain quotes")) ApplyEdit(d, SmartQuotes.Normalize(d.Text));
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Turn “ ” ‘ ’ — … in this draft into \" ' -- ... (Undo puts them back).");
+        ImGui.SameLine();
+        using (ImRaii.Disabled(!UndoFor(d).CanUndo(d.Text)))
+        {
+            if (ImGui.SmallButton("Undo") && UndoFor(d).Undo(d.Text) is { } before)
+            {
+                d.Text = before;
+                selText = null;
+                plugin.SaveConfig();
+            }
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Undo the last spelling fix, marker wrap or plain-quotes change (only until you type again).");
+    }
+
+    private EditUndo UndoFor(Draft d)
+    {
+        if (!undos.TryGetValue(d, out var u)) undos[d] = u = new EditUndo();
+        return u;
+    }
+
+    // An edit the window makes to the draft (not typing): recorded so Undo can take it back.
+    private void ApplyEdit(Draft d, string text)
+    {
+        if (text == d.Text) return;
+        UndoFor(d).Record(d.Text, text);
+        d.Text = text;
+        selText = null;
+        plugin.SaveConfig();
     }
 
     private void WrapSelection(Draft d, MarkerPair m)
@@ -219,11 +286,9 @@ public sealed class MainWindow : Window
         else
             a = b = d.Text.Length;
         var (text, caret) = Markup.WrapSmart(d.Text, a, b, m, Config.Markers);
-        d.Text = text;
+        ApplyEdit(d, text);
         pendingCaret = Markup.CharToByte(text, caret);
         refocusEditor = true;
-        selText = null;
-        plugin.SaveConfig();
     }
 
     private void DrawEditor(Draft d, string? prefix)
@@ -235,9 +300,16 @@ public sealed class MainWindow : Window
             refocusEditor = false;
         }
 
+        editingDraft = d;
         var ctrlEnter = ImGui.InputTextMultiline("##text", ref text, MaxDraftBytes, new Vector2(-1, 150),
             ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.CallbackAlways, editorCallback);
-        if (text != d.Text) d.Text = text;
+        editingDraft = null;
+        if (text != d.Text)
+        {
+            d.Text = text;
+            plugin.DraftEdited(); // autosave 2 s after the last keystroke
+        }
+
         if (ImGui.IsItemActive()) selText = d.Text;
         if (ImGui.IsItemDeactivatedAfterEdit()) plugin.SaveConfig();
         if (ctrlEnter && prefix is not null) Send(d);
@@ -264,6 +336,7 @@ public sealed class MainWindow : Window
             var current = System.Text.Encoding.UTF8.GetString(data.BufTextSpan);
             var (text, caretChar) = Markup.WrapSmart(current, Markup.ByteToChar(current, selStart), Markup.ByteToChar(current, selEnd), markers[i], Config.Markers);
             if (Splitter.Bytes(text) >= data.BufSize) break; // InsertChars would silently drop it after the delete
+            if (editingDraft is { } ed) UndoFor(ed).Record(current, text);
             data.DeleteChars(0, data.BufTextLen);
             data.InsertChars(0, text);
             data.CursorPos = data.SelectionStart = data.SelectionEnd = Markup.CharToByte(text, caretChar);
@@ -295,17 +368,41 @@ public sealed class MainWindow : Window
         foreach (var w in words)
         {
             ImGui.SameLine();
-            if (ImGui.SmallButton($"{w}##sp")) { spellWord = w; spellSuggestions = spell.Suggest(w); ImGui.OpenPopup("##spell"); }
+            if (ImGui.SmallButton($"{w}##sp")) { spellWord = w; spellSuggestions = spell.Suggest(w); spellOccurrence = 0; ImGui.OpenPopup("##spell"); }
         }
 
         using var popup = ImRaii.Popup("##spell");
         if (!popup || spellWord is null) return;
+        var occurrences = SpellChecker.Occurrences(d.Text, spellWord);
+        var many = occurrences.Count > 1;
+        if (many)
+        {
+            spellOccurrence = Math.Clamp(spellOccurrence, 0, occurrences.Count - 1);
+            if (ImGui.SmallButton("<")) spellOccurrence = (spellOccurrence + occurrences.Count - 1) % occurrences.Count;
+            ImGui.SameLine();
+            if (ImGui.SmallButton(">")) spellOccurrence = (spellOccurrence + 1) % occurrences.Count;
+            ImGui.SameLine();
+            ImGui.TextDisabled($"{spellOccurrence + 1}/{occurrences.Count}: {SpellChecker.Context(d.Text, occurrences[spellOccurrence], spellWord.Length)}");
+        }
+
         if (spellSuggestions.Count == 0) ImGui.TextDisabled("No suggestions");
         foreach (var s in spellSuggestions)
         {
-            if (!ImGui.Selectable(s)) continue;
-            d.Text = SpellChecker.ReplaceWord(d.Text, spellWord, s);
-            plugin.SaveConfig();
+            if (many)
+            {
+                if (ImGui.SmallButton($"this one##one{s}") &&
+                    SpellChecker.ReplaceAt(d.Text, occurrences[spellOccurrence], spellWord, s) is { } one)
+                {
+                    ApplyEdit(d, one);
+                    ImGui.CloseCurrentPopup();
+                }
+
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Replace only the occurrence shown above.");
+                ImGui.SameLine();
+            }
+
+            if (!ImGui.Selectable(many ? $"{s}  (all {occurrences.Count})##all{s}" : s)) continue;
+            ApplyEdit(d, SpellChecker.ReplaceWord(d.Text, spellWord, s));
         }
 
         ImGui.Separator();
@@ -383,6 +480,7 @@ public sealed class MainWindow : Window
             plugin.SaveConfig();
         }
 
+        DrawTimeline();
         if (plugin.LastError is { } err) ImGui.TextColored(ImGuiColors.DalamudRed, err);
 
         ImGui.SetNextItemWidth(-90);
@@ -399,6 +497,7 @@ public sealed class MainWindow : Window
             if (ImGui.SmallButton("Close draft") && ImGui.GetIO().KeyCtrl)
             {
                 Config.Drafts.Remove(d);
+                undos.Remove(d);
                 Config.ActiveDraft = Math.Clamp(Config.ActiveDraft, 0, Config.Drafts.Count - 1);
                 draftTabs.Request(Config.ActiveDraft, Config.Drafts.Count);
                 plugin.SaveConfig();
@@ -407,6 +506,54 @@ public sealed class MainWindow : Window
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Ctrl+click: delete this draft.");
         }
     }
+
+    // Chunk timeline: each chunk of the current post, and Resend for one that did not go out after a failure or Stop.
+    private void DrawTimeline()
+    {
+        if (plugin.Timeline is not { } tl) return;
+        var box = plugin.Outbox;
+        var busy = plugin.Busy;
+        var unsent = Enumerable.Range(0, tl.Count).Any(i => tl.CanResend(i, false));
+        if (!busy && !unsent) return; // a post that fully went out needs no timeline
+
+        ImGui.TextDisabled(busy ? "Chunks:" : $"Last post → {tl.Prefix}:");
+        for (var i = 0; i < tl.Count; i++)
+        {
+            var state = tl.State(i, box);
+            ImGui.SameLine();
+            ImGui.TextColored(state switch
+            {
+                ChunkState.Sent => ImGuiColors.HealerGreen,
+                ChunkState.Failed => ImGuiColors.DalamudRed,
+                ChunkState.NotSent => ImGuiColors.DalamudYellow,
+                _ => ImGuiColors.DalamudGrey,
+            }, $"{i + 1}");
+            if (ImGui.IsItemHovered())
+            {
+                var body = tl.Bodies[i];
+                ImGui.SetTooltip($"Chunk {i + 1}: {StateLabel(state)}\n{(body.Length > 80 ? body[..80] + "…" : body)}");
+            }
+
+            if (!tl.CanResend(i, busy)) continue;
+            ImGui.SameLine();
+            using (ImRaii.Disabled(!plugin.LoggedIn))
+            {
+                if (ImGui.SmallButton($"Resend {i + 1}##rs{i}")) plugin.ResendChunk(i);
+            }
+
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip($"Send chunk {i + 1} again to {tl.Prefix}, checked and spaced like any post.");
+        }
+    }
+
+    private static string StateLabel(ChunkState s) => s switch
+    {
+        ChunkState.Sent => "sent",
+        ChunkState.Queued => "queued (goes out after the spacing)",
+        ChunkState.Held => "waiting (Send next, or the check before sending)",
+        ChunkState.Failed => "failed (the chat box was not available)",
+        _ => "not sent",
+    };
 
     private void Send(Draft d)
     {
@@ -482,7 +629,7 @@ public sealed class MainWindow : Window
         var body = t.Body;
         if (ImGui.InputTextMultiline("##tbody", ref body, MaxDraftBytes, new Vector2(-1, 110))) t.Body = body;
         if (ImGui.IsItemDeactivatedAfterEdit()) plugin.SaveConfig();
-        ImGui.TextDisabled("{me} {mefirst} {target} {targetfirst} {tell} {tellfirst} · {?fill-in} asks · {a|b|c} picks one");
+        ImGui.TextDisabled("{me} {mefirst} {target} {targetfirst} {tell} {tellfirst} {tellname} · {?fill-in} asks · {a|b|c} picks one");
 
         var ch = t.Channel is { } c ? (int)c + 1 : 0;
         ImGui.SetNextItemWidth(180);
@@ -594,14 +741,29 @@ public sealed class MainWindow : Window
     private void DrawSettings()
     {
         ImGui.TextUnformatted("Continuation marker (added to every chunk but the last)");
-        var cont = Config.Continuation;
+        var cid = plugin.MyContentId;
+        Config.PerCharacter.TryGetValue(cid, out var mine);
+        var own = cid != 0 && mine?.Continuation is not null;
+        if (cid != 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.Checkbox("This character only##contown", ref own))
+            {
+                PerCharacter(cid).Continuation = own ? Config.Continuation : null;
+                plugin.SaveConfig();
+            }
+
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Use a different marker on this character; untick to go back to the shared one.");
+        }
+
+        var cont = own ? PerCharacter(cid).Continuation ?? "" : Config.Continuation;
         ImGui.SetNextItemWidth(160);
-        if (ImGui.InputText("##cont", ref cont, 24)) Config.Continuation = cont;
+        if (ImGui.InputText("##cont", ref cont, 24)) SetContinuation(own, cid, cont);
         if (ImGui.IsItemDeactivatedAfterEdit()) plugin.SaveConfig();
         foreach (var (label, value) in new[] { ("(c)", " (c)"), (">>>", " >>>"), ("(1/3)", " ({n}/{total})"), ("None", "") })
         {
             ImGui.SameLine();
-            if (ImGui.SmallButton(label)) { Config.Continuation = value; plugin.SaveConfig(); }
+            if (ImGui.SmallButton(label)) { SetContinuation(own, cid, value); plugin.SaveConfig(); }
         }
 
         ImGui.TextDisabled("{n} = chunk number, {total} = chunk count.");
@@ -617,6 +779,18 @@ public sealed class MainWindow : Window
             ooc.Open = open;
             ooc.Close = close;
             plugin.SaveConfig();
+        }
+
+        if (cid != 0)
+        {
+            var oocDefault = mine?.WrapOoc ?? false;
+            if (ImGui.Checkbox("New drafts on this character start as whole post OOC", ref oocDefault))
+            {
+                PerCharacter(cid).WrapOoc = oocDefault;
+                plugin.SaveConfig();
+            }
+
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Ticks \"Whole post OOC\" on drafts you add with + on this character; existing drafts keep their tick.");
         }
 
         ImGui.Spacing();
@@ -675,6 +849,9 @@ public sealed class MainWindow : Window
             Config.SpacingMs = Math.Max(Outbox.MinSpacingMs, (int)(secs * 1000));
         if (ImGui.IsItemDeactivatedAfterEdit()) plugin.SaveConfig();
         ImGui.TextDisabled("Plus up to 1 s of random jitter. Never below 2 s.");
+        var echo = Config.StepEcho;
+        if (ImGui.Checkbox("Echo step-mode progress", ref echo)) { Config.StepEcho = echo; plugin.SaveConfig(); }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("In step mode, print \"Posted 2 of 4\" in your own Echo chat after each chunk (only you see it).");
 
         ImGui.Spacing();
         if (plugin.MyContentId != 0)
@@ -701,6 +878,18 @@ public sealed class MainWindow : Window
         }
     }
 
+    private CharacterDefaults PerCharacter(ulong id)
+    {
+        if (!Config.PerCharacter.TryGetValue(id, out var c) || c is null) Config.PerCharacter[id] = c = new CharacterDefaults();
+        return c;
+    }
+
+    private void SetContinuation(bool own, ulong id, string value)
+    {
+        if (own) PerCharacter(id).Continuation = value;
+        else Config.Continuation = value;
+    }
+
     // ---------------- Help ----------------
 
     private static void DrawHelp()
@@ -709,13 +898,13 @@ public sealed class MainWindow : Window
             "The game refuses chat lines over 500 bytes; the margin and the prefix (/tell Name@World) are counted so every chunk fits.");
         Section("Markers", "*action*, \"dialogue\", (OOC) and your own pairs. A pair cut by a split is closed at the end of the chunk and reopened on the next.",
             "Each chunk then reads correctly on its own in other players' logs.");
-        Section("Channels", "Say, Party, Tell and Reply only. Reply locks the person who last sent you a tell when you press Send and sends every chunk as /tell to them.",
+        Section("Channels", "Say, Party, Tell and Reply only. Reply locks the person who last sent you a tell when you press Send and sends every chunk as /tell to them. Recent tells (next to Tell and Reply) picks one of the last 8 people who told you this session.",
             "A plain /r per chunk would send the rest of the post to whoever tells you mid-post.");
         Section("Sending", "Nothing is sent until you press Send (or Ctrl+Enter). Chunks go out in order, at least 2 s apart, with Stop. Every chunk is checked first; if the game would change any character, nothing is sent.",
             "A half-sent or altered scene post is worse than none; spacing keeps you clear of chat spam.");
-        Section("Step mode", "One chunk per press: Send next in the window, or /quill next from a hotbar macro.",
+        Section("Step mode", "One chunk per press: Send next in the window, or /quill next from a hotbar macro. If a chunk fails or you Stop, the chunk row offers Resend for each one that did not go out.",
             "Lets you pause mid-post when someone interrupts the scene.");
-        Section("Templates", "{me} {target} {tell} (and …first), {?word} asks you, {a|b|c} picks one and avoids last time's pick. Search ranks pinned, then name matches, then recently and often used.",
+        Section("Templates", "{me} {target} {tell} (and …first), {tellname} (no world), {?word} asks you, {a|b|c} picks one and avoids last time's pick. Search ranks pinned, then name matches, then recently and often used.",
             "Reused lines stop reading canned, and the ones you use most float up.");
         Section("Spell check", "English word list (dwyl/english-words, public domain), one-edit suggestions, your own dictionary. Capitalised words mid-sentence are taken as names and skipped; Japanese is not checked.",
             "Basic by design: it catches typos, not grammar.");
