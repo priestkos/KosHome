@@ -29,7 +29,7 @@ public static class ListView
     public static DateTimeOffset WindowEnd(DateTimeOffset now) => now.AddHours(WindowHours);
 
     public static List<VenueRow> Apply(IReadOnlyList<VenueRow> rows, ShowFilter show, string? tag, string? text,
-        ListSort sort, DateTimeOffset now, TimeZoneInfo boardZone)
+        ListSort sort, DateTimeOffset now)
     {
         var windowEnd = WindowEnd(now);
         var needle = text?.Trim() ?? string.Empty;
@@ -82,6 +82,36 @@ public static class ListView
 
         tags.Sort(StringComparer.OrdinalIgnoreCase);
         return tags;
+    }
+}
+
+/// <summary>
+/// The Delete button's "Confirm delete" step. It remembers which venue Delete was pressed on and deletes only that
+/// one, and only while it is still the selected venue: New venue, Duplicate, Undo delete or a click in the list all
+/// change the selection, and any change disarms it for good (selecting the venue again does not re-arm).
+/// </summary>
+public sealed class DeleteConfirm
+{
+    private string? armedId;
+
+    /// <summary>True while armed for <paramref name="selectedId"/>; a different selection disarms.</summary>
+    public bool IsArmed(string? selectedId)
+    {
+        if (armedId is not null && armedId != selectedId) armedId = null;
+        return armedId is not null;
+    }
+
+    public void Arm(Venue venue) => armedId = venue.Id;
+
+    public void Disarm() => armedId = null;
+
+    /// <summary>The venue to delete now, or null. Used once: the confirmation disarms either way.</summary>
+    public Venue? Take(Configuration config)
+    {
+        var id = armedId;
+        armedId = null;
+        if (id is null || id != config.SelectedId) return null;
+        return config.Venues.FirstOrDefault(v => v.Id == id);
     }
 }
 

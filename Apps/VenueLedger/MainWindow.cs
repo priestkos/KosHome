@@ -39,7 +39,10 @@ public sealed class MainWindow : Window, IDisposable
     private string filter = string.Empty;
     private bool dirty;
     private DateTime dirtySince;
-    private bool confirmDelete;
+
+    /// <summary>Which venue "Confirm delete" would delete; disarmed by any change of selection.</summary>
+    private readonly DeleteConfirm deleteConfirm = new();
+
     private string flash = string.Empty;
     private DateTime flashUntil;
     private string lastExportPath = string.Empty;
@@ -131,9 +134,9 @@ public sealed class MainWindow : Window, IDisposable
                 DrawLedger(board);
                 ImGui.EndTabItem();
             }
-            else if (confirmDelete)
+            else
             {
-                confirmDelete = false;
+                deleteConfirm.Disarm();
             }
 
             if (ImGui.BeginTabItem("Board"))
@@ -240,7 +243,7 @@ public sealed class MainWindow : Window, IDisposable
                     ImGuiSelectableFlags.None, new Vector2(0, 0)))
             {
                 config.SelectedId = venue.Id;
-                confirmDelete = false;
+                deleteConfirm.Disarm();
                 Save();
             }
 
@@ -332,7 +335,7 @@ public sealed class MainWindow : Window, IDisposable
             var wanted = (show, tag, text, sort, version);
             if (ReferenceEquals(current, board) && wanted == key) return rows;
 
-            rows = ListView.Apply(source, show, tag, text, sort, current.Now, current.BoardZone);
+            rows = ListView.Apply(source, show, tag, text, sort, current.Now);
             board = current;
             key = wanted;
             return rows;
@@ -677,7 +680,7 @@ public sealed class MainWindow : Window, IDisposable
 
         if (ImGui.IsItemDeactivatedAfterEdit()) Save();
 
-        if (!ClockText.TryParse(text, out _, out var error) && ImGui.IsItemHovered())
+        if (ClockText.FieldError(text, closing: !open) is { } error && ImGui.IsItemHovered())
         {
             ImGui.SetTooltip(error);
         }
@@ -1266,6 +1269,7 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         var venue = config.Selected;
+        var armed = deleteConfirm.IsArmed(config.SelectedId);
 
         ImGui.SameLine();
         using (ImRaii.Disabled(venue is null))
@@ -1281,32 +1285,35 @@ public sealed class MainWindow : Window, IDisposable
 
             ImGui.SameLine();
 
-            if (!confirmDelete)
+            if (!armed)
             {
                 if (ImGui.Button("Delete", new Vector2(80f * scale, 0)) && venue is not null)
                 {
-                    confirmDelete = true;
+                    deleteConfirm.Arm(venue);
                 }
             }
-            else if (ImGui.Button("Confirm delete", new Vector2(120f * scale, 0)) && venue is not null)
+            else if (ImGui.Button("Confirm delete", new Vector2(120f * scale, 0)))
             {
-                undo.Delete(config, venue);
-                confirmDelete = false;
-                Save();
-                Flash("Venue deleted.");
+                // Only the venue Delete was pressed on, and only while it is still selected.
+                if (deleteConfirm.Take(config) is { } target)
+                {
+                    undo.Delete(config, target);
+                    Save();
+                    Flash("Venue deleted.");
+                }
             }
 
-            if (confirmDelete)
+            if (armed)
             {
                 ImGui.SameLine();
                 if (ImGui.Button("Cancel", new Vector2(70f * scale, 0)))
                 {
-                    confirmDelete = false;
+                    deleteConfirm.Disarm();
                 }
             }
         }
 
-        if (undo.CanUndo && !confirmDelete)
+        if (undo.CanUndo && !armed)
         {
             ImGui.SameLine();
             if (ImGui.Button("Undo delete", new Vector2(110f * scale, 0)))

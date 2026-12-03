@@ -381,7 +381,9 @@ internal static class ExportReader
         string? openZone = null, closeZone = null;
         if (!string.IsNullOrWhiteSpace(zoneLine))
         {
-            var parts = zoneLine.Split(" -> ", StringSplitOptions.TrimEntries);
+            // "->", not " -> ": an empty side (the system clock) leaves "-> Asia/Tokyo" or "Asia/Tokyo ->" once the
+            // field is trimmed. An empty side reads back as "", the system clock, as it was saved.
+            var parts = zoneLine.Split("->", StringSplitOptions.TrimEntries);
             openZone = parts[0];
             closeZone = parts.Length > 1 ? parts[1] : parts[0];
         }
@@ -537,14 +539,20 @@ internal static class ListingReader
         ["EEST"] = "several zones with different clock changes - write an IANA zone",
     };
 
+    // Atomic: "tues" could otherwise also be "tue" + "s", "thurs" "thur" + "s", and every such choice is retried when
+    // the end of a long day list fails to match - seconds to minutes per pasted line, on the game thread. Full names
+    // come first in the alternation, so the atomic group still takes the longest name.
     private const string Day =
-        "(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)s?";
+        "(?>(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)s?)";
+
+    /// <summary>Backstop only: no listing pattern should come near it. A line that hits it is refused.</summary>
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(250);
 
     private const string Range = Day + @"(?:\s*(?:-|–|—|\bto\b)\s*" + Day + ")?";
 
     private static readonly Regex DaysAtEnd = new(
         @"(?<![A-Za-z])(?<days>daily|every\s*day|nightly|" + Range + @"(?:\s*(?:,|/|&|\+|\band\b)\s*" + Range + ")*)$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, MatchTimeout);
 
     private static readonly Regex DayToken = new(Day, RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -552,7 +560,7 @@ internal static class ListingReader
 
     private static readonly Regex HoursAtEnd = new(
         @"(?<![0-9:.])(?<open>[0-9]{1,2}(?:[:.][0-9]{2})?\s*(?:[ap]\.?m\.?)?)\s*(?:-|–|—|\bto\b)\s*(?<close>[0-9]{1,2}(?:[:.][0-9]{2})?\s*(?:[ap]\.?m\.?)?)$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, MatchTimeout);
 
     private static readonly Regex Meridiem = new(@"[ap]\.?m\.?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -573,6 +581,19 @@ internal static class ListingReader
     }
 
     internal static ImportItem? ReadLine(string line, out string problem)
+    {
+        try
+        {
+            return ReadLineCore(line, out problem);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            problem = "line too long or too unusual to read - shorten the day list.";
+            return null;
+        }
+    }
+
+    private static ImportItem? ReadLineCore(string line, out string problem)
     {
         problem = string.Empty;
 
