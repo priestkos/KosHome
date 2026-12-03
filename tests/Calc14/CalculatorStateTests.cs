@@ -286,7 +286,7 @@ public class CalculatorStateTests
 
         calc = new CalculatorState();
         foreach (var _ in Enumerable.Range(0, 20)) calc.Digit('9');
-        Assert.Equal(17, calc.Entry.Length);
+        Assert.Equal(CalculatorState.MaxDigits, calc.Entry.Length); // 15 digits round-trip through a double (C5)
     }
 
     [Fact]

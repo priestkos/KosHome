@@ -102,7 +102,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/koshome` | Open or close the tablet |
 | `/aetherpath`, `/ap` | Aetherpath; `cfg`, `config` or `settings` opens its settings |
 | `/pcharsync` | Character Sync settings |
-| `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) adds `expression = result` to its history |
+| `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) prints `expression = result` (or why it could not be evaluated) in your own chat log, never to a channel, and adds it to its history |
 | `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]` |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
