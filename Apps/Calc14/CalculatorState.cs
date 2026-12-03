@@ -190,10 +190,13 @@ public sealed class CalculatorState
         }
 
         pendingOp = op;
+        // The running total is what the window now shows, so it becomes the entry: Copy, ±, % and '=' act on the
+        // number on screen (2 + 3 + = gives 10, like 5 + =). Typing still starts a new number.
+        SetResultEntry(accumulator);
         freshEntry = true;
         percentResult = false;
         repeatReady = false;
-        return FormatResult(accumulator);
+        return entry;
     }
 
     /// <summary>Equals: applies the pending operation and returns the display string, or null on error. Pressed again
@@ -204,6 +207,7 @@ public sealed class CalculatorState
             return null;
 
         double result;
+        var applied = true; // an operation was done, so a further '=' may repeat it
         if (pendingOp != Op.None)
         {
             result = Apply(pendingOp, accumulator, v);
@@ -216,7 +220,8 @@ public sealed class CalculatorState
         }
         else
         {
-            result = v;
+            result = v; // only the number shown (typed, loaded or after CE): nothing to repeat later
+            applied = false;
         }
 
         if (IsErrorValue(result))
@@ -230,7 +235,7 @@ public sealed class CalculatorState
         pendingOp = Op.None;
         freshEntry = true;
         percentResult = false;
-        repeatReady = lastOp != Op.None;
+        repeatReady = applied && lastOp != Op.None;
         return entry;
     }
 

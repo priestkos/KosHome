@@ -242,6 +242,58 @@ public class CalculatorFixTests
         Assert.Empty(history.Items);
     }
 
+    // ---- R1: after a chained operator the shown running total is the entry ----
+
+    [Fact]
+    public void R1_chained_operator_makes_the_shown_total_the_entry()
+    {
+        var calc = new CalculatorState();
+        Type(calc, "2");
+        calc.SetOp(CalculatorState.Op.Add);
+        Type(calc, "3");
+        Assert.Equal("5", calc.SetOp(CalculatorState.Op.Add));
+        Assert.Equal("5", calc.Entry);
+        Assert.Equal("5", calc.CopyText);      // Copy takes the number shown, not the hidden 3
+        Assert.Equal("10", calc.Equals_());    // 5 + = uses the shown 5 as the right operand, like "5 + ="
+    }
+
+    [Fact]
+    public void R1_negate_and_percent_after_a_chained_operator_act_on_the_shown_total()
+    {
+        var calc = new CalculatorState();
+        Type(calc, "2");
+        calc.SetOp(CalculatorState.Op.Add);
+        Type(calc, "3");
+        calc.SetOp(CalculatorState.Op.Add);
+        calc.Negate();
+        Assert.Equal("-5", calc.Entry);
+        Assert.Equal("0", calc.Equals_());     // 5 + (-5)
+
+        calc.ClearAll();
+        Type(calc, "100");
+        calc.SetOp(CalculatorState.Op.Add);
+        Type(calc, "100");
+        calc.SetOp(CalculatorState.Op.Add);
+        calc.Percent();                        // 200% of 200, the same rule as "200 + %"
+        Assert.Equal("400", calc.Entry);
+        Assert.Equal("600", calc.Equals_());
+    }
+
+    [Fact]
+    public void R1_typing_after_a_chained_operator_still_starts_a_new_number()
+    {
+        var calc = new CalculatorState();
+        Type(calc, "2");
+        calc.SetOp(CalculatorState.Op.Add);
+        Type(calc, "3");
+        calc.SetOp(CalculatorState.Op.Mul);
+        calc.Backspace();                      // the total is not editable text
+        Assert.Equal("5", calc.Entry);
+        Type(calc, "4");
+        Assert.Equal("4", calc.Entry);
+        Assert.Equal("20", calc.Equals_());
+    }
+
     // ---- C6: the key grid fits the width it is given ----
 
     [Theory]
