@@ -57,9 +57,23 @@ public sealed partial class SpellChecker
 
     public bool IsKnown(string word, ICollection<string> userWords)
     {
-        var key = Key(word);
-        return key.Length < 2 || words.Contains(key) || userWords.Contains(key);
+        if (IsKnownKey(Key(word), userWords)) return true;
+
+        // Contractions: the list has no apostrophes, so "you'll" is checked as "you" + 'll, "wouldn't" as "would" + n't.
+        var w = word.ToLowerInvariant().Replace('’', '\'');
+        if (Contractions.Contains(w)) return true;
+        string? stem = null;
+        if (w.EndsWith("n't")) stem = w[..^3];
+        else if (w.LastIndexOf('\'') is var a and > 0 && Clitics.Contains(w[(a + 1)..])) stem = w[..a];
+        return stem is { Length: > 0 } && !stem.Contains('\'') && IsKnownKey(stem, userWords);
     }
+
+    private bool IsKnownKey(string key, ICollection<string> userWords) => key.Length < 2 || words.Contains(key) || userWords.Contains(key);
+
+    private static readonly HashSet<string> Clitics = ["ll", "re", "ve", "d", "m", "s"];
+
+    /// <summary>Contractions whose parts are not words on their own.</summary>
+    private static readonly HashSet<string> Contractions = ["y'all", "ma'am", "o'clock", "c'mon", "g'day", "y'know"];
 
     public List<Misspelling> Check(string text, ICollection<string> userWords)
     {

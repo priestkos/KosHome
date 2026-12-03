@@ -113,6 +113,15 @@ public static partial class Templates
             .Select(x => x.t).ToList();
     }
 
+    /// <summary>Runs the use (insert, or queue a post) and counts it for search order only when it succeeded.</summary>
+    public static bool UseIf(Template t, Func<bool> act, long nowUnix)
+    {
+        if (!act()) return false;
+        t.Uses++;
+        t.LastUsedUnix = nowUnix;
+        return true;
+    }
+
     public static double Frecency(Template t, long nowUnix) =>
         t.Uses / (1.0 + Math.Max(0, nowUnix - t.LastUsedUnix) / 86400.0);
 

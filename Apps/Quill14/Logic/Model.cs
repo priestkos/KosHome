@@ -18,6 +18,16 @@ public sealed class HistoryEntry
     public string Target { get; set; } = "";
     public long SentUnix { get; set; }
     public bool WrapOoc { get; set; }
+
+    /// <summary>Chunks the post had, and how many actually went out. 0/0 = an entry saved before these were kept (all sent).</summary>
+    public int Chunks { get; set; }
+    public int ChunksSent { get; set; }
+
+    public bool IsPartial() => Chunks > 0 && ChunksSent < Chunks; // a method, so it is not saved to the config
+
+    /// <summary>Where a resend or "Open in draft" goes: a reply goes to the person it went to, as a tell, not to
+    /// whoever told you last.</summary>
+    public (Channel Channel, string Target) ResendRoute() => Channel == Channel.Reply ? (Channel.Tell, Target) : (Channel, Target);
 }
 
 public static class Markup

@@ -28,7 +28,14 @@ public sealed class MainWindow : Window
     private Template? selected;
     private string? spellWord;
     private List<string> spellSuggestions = [];
-    private (string Text, List<Misspelling> Found) spellCache = ("\u0000", []);
+    private (string Text, List<Misspelling> Found, List<string> Words) spellCache = ("\u0000", [], []);
+
+    // the draft tab bar opens on the saved active draft, not on tab 0
+    private readonly DraftTabSync draftTabs = new();
+
+    // per-frame text, rebuilt only when what it shows changed
+    private (SplitResult? Split, string Prefix, string[] Lines, string[] Labels) previewCache = (null, "", [], []);
+    private (string Search, int Version, ulong Character, long Minute, List<Template> List) rankCache = ("", -1, 0, 0, []);
 
     // template fill-in flow
     private Template? flowTemplate;
@@ -42,6 +49,7 @@ public sealed class MainWindow : Window
         Size = new Vector2(620, 640);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(460, 420), MaximumSize = new Vector2(1600, 1600) };
+        draftTabs.Request(plugin.Config.ActiveDraft, plugin.Config.Drafts.Count);
     }
 
     private Configuration Config => plugin.Config;
@@ -67,7 +75,7 @@ public sealed class MainWindow : Window
     {
         if (flowTemplate is not { } t) return;
         flowTemplate = null;
-        var r = plugin.UseTemplate(t, fills);
+        var r = plugin.ResolveTemplate(t, fills);
         if (r.Missing.Count > 0)
         {
             plugin.LastError = $"\"{t.Name}\" needs {string.Join(", ", r.Missing)} (no target, no tell yet, or an empty fill-in).";
@@ -78,13 +86,20 @@ public sealed class MainWindow : Window
         var d = plugin.ActiveDraft;
         if (flowSend)
         {
-            if (!plugin.Post(r.Text, t.Channel ?? d.Channel, d.TellTarget, false) && !IsOpen) plugin.Notify(plugin.LastError ?? "Not sent.");
+            // counted as a use only once the post is queued
+            if (!plugin.UseTemplate(t, () => plugin.Post(r.Text, t.Channel ?? d.Channel, d.TellTarget, false)) && !IsOpen)
+                plugin.Notify(plugin.LastError ?? "Not sent.");
             return;
         }
 
-        d.Text = d.Text.Length == 0 ? r.Text : d.Text.TrimEnd() + " " + r.Text;
+        plugin.UseTemplate(t, () =>
+        {
+            d.Text = d.Text.Length == 0 ? r.Text : d.Text.TrimEnd() + " " + r.Text;
+            return true;
+        });
         IsOpen = true;
         Config.ActiveDraft = Config.Drafts.IndexOf(d);
+        draftTabs.Request(Config.ActiveDraft, Config.Drafts.Count);
         plugin.SaveConfig();
     }
 
@@ -110,9 +125,11 @@ public sealed class MainWindow : Window
             if (!drafts) return;
             for (var i = 0; i < Config.Drafts.Count; i++)
             {
-                using var ti = ImRaii.TabItem($"{Config.Drafts[i].Name}###draft{i}");
+                using var ti = ImRaii.TabItem($"{Config.Drafts[i].Name}###draft{i}", draftTabs.ForceSelect(i) ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None);
                 if (!ti) continue;
-                if (Config.ActiveDraft != i) { Config.ActiveDraft = i; plugin.SaveConfig(); }
+                var active = Config.ActiveDraft;
+                if (!draftTabs.Shown(i, ref active, out var changed)) continue;
+                if (changed) { Config.ActiveDraft = active; plugin.SaveConfig(); }
                 DrawDraft(Config.Drafts[i]);
             }
 
@@ -178,10 +195,11 @@ public sealed class MainWindow : Window
 
     private void DrawMarkerButtons(Draft d)
     {
-        var markers = Config.Markers.Where(m => m.IsUsable).ToList();
-        for (var i = 0; i < markers.Count; i++)
+        var i = -1;
+        foreach (var m in Config.Markers)
         {
-            var m = markers[i];
+            if (!m.IsUsable) continue;
+            i++;
             if (ImGui.Button($"{m.Open}{m.Name}{m.Close}##mk{i}")) WrapSelection(d, m);
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip($"Wrap the selection, or the text you just typed, in {m.Open}…{m.Close}{(i < 9 ? $" (Ctrl+{i + 1} while typing)" : "")}.");
@@ -264,8 +282,13 @@ public sealed class MainWindow : Window
             return;
         }
 
-        if (!ReferenceEquals(spellCache.Text, d.Text)) spellCache = (d.Text, spell.Check(d.Text, Config.UserWords));
-        var words = spellCache.Found.Select(f => f.Word).Distinct().Take(12).ToList();
+        if (!ReferenceEquals(spellCache.Text, d.Text))
+        {
+            var found = spell.Check(d.Text, Config.UserWords);
+            spellCache = (d.Text, found, found.Select(f => f.Word).Distinct().Take(12).ToList());
+        }
+
+        var words = spellCache.Words;
         if (words.Count == 0) return;
 
         ImGui.TextColored(ImGuiColors.DalamudYellow, "Spelling:");
@@ -289,25 +312,32 @@ public sealed class MainWindow : Window
         if (ImGui.Selectable($"Add \"{spellWord}\" to dictionary"))
         {
             Config.UserWords.Add(SpellChecker.Key(spellWord));
-            spellCache = ("\u0000", []);
+            spellCache = ("\u0000", [], []);
             plugin.SaveConfig();
         }
     }
 
-    private static void DrawPreview(SplitResult split, string prefix)
+    private void DrawPreview(SplitResult split, string prefix)
     {
         foreach (var p in split.Problems) ImGui.TextColored(ImGuiColors.DalamudRed, p);
         foreach (var w in split.Warnings) ImGui.TextColored(ImGuiColors.DalamudYellow, w);
         if (split.Chunks.Count == 0) return;
 
+        // plugin.Split returns the same object while nothing changed, so the lines are built once per change
+        if (!ReferenceEquals(previewCache.Split, split) || previewCache.Prefix != prefix)
+        {
+            var lines = split.Chunks.Select(c => $"{prefix} {c}").ToArray();
+            var labels = lines.Select((l, i) => $"{i + 1}/{lines.Length} · {Splitter.Bytes(l)}/{Channels.MaxLineBytes} B").ToArray();
+            previewCache = (split, prefix, lines, labels);
+        }
+
         using var child = ImRaii.Child("##preview", new Vector2(-1, 150), true);
         if (!child) return;
         for (var i = 0; i < split.Chunks.Count; i++)
         {
-            var line = $"{prefix} {split.Chunks[i]}";
-            ImGui.TextDisabled($"{i + 1}/{split.Chunks.Count} · {Splitter.Bytes(line)}/{Channels.MaxLineBytes} B");
+            ImGui.TextDisabled(previewCache.Labels[i]);
             ImGui.SameLine();
-            if (ImGui.SmallButton($"Copy##c{i}")) ImGui.SetClipboardText(line);
+            using (ImRaii.PushId(i)) { if (ImGui.SmallButton("Copy")) ImGui.SetClipboardText(previewCache.Lines[i]); }
             ImGui.TextWrapped(split.Chunks[i]);
         }
     }
@@ -331,13 +361,14 @@ public sealed class MainWindow : Window
         }
         else
         {
-            var blocked = split.Chunks.Count == 0 || split.Problems.Count > 0;
+            var blocked = split.Chunks.Count == 0 || split.Problems.Count > 0 || !plugin.LoggedIn;
             using (ImRaii.Disabled(blocked))
             {
                 if (ImGui.Button($"Send {split.Chunks.Count} → {prefix}")) Send(d);
             }
 
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip("Ctrl+Enter in the text box. Chunks go out in order, spaced; Stop drops the rest.");
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(plugin.LoggedIn ? "Ctrl+Enter in the text box. Chunks go out in order, spaced; Stop drops the rest." : "Log in to send.");
         }
 
         ImGui.SameLine();
@@ -369,6 +400,7 @@ public sealed class MainWindow : Window
             {
                 Config.Drafts.Remove(d);
                 Config.ActiveDraft = Math.Clamp(Config.ActiveDraft, 0, Config.Drafts.Count - 1);
+                draftTabs.Request(Config.ActiveDraft, Config.Drafts.Count);
                 plugin.SaveConfig();
             }
 
@@ -402,7 +434,11 @@ public sealed class MainWindow : Window
             plugin.SaveConfig();
         }
 
-        var list = Templates.Rank(plugin.VisibleTemplates, search, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var rc = rankCache;
+        if (rc.Search != search || rc.Version != plugin.ConfigVersion || rc.Character != plugin.MyContentId || rc.Minute != now / 60)
+            rankCache = (search, plugin.ConfigVersion, plugin.MyContentId, now / 60, Templates.Rank(plugin.VisibleTemplates, search, now));
+        var list = rankCache.List;
         using (var child = ImRaii.Child("##tlist", new Vector2(-1, 170), true))
         {
             if (child)
@@ -463,7 +499,7 @@ public sealed class MainWindow : Window
 
         if (ImGui.Button("Insert")) BeginTemplate(t, send: false);
         ImGui.SameLine();
-        using (ImRaii.Disabled(plugin.Busy)) { if (ImGui.Button("Send")) BeginTemplate(t, send: true); }
+        using (ImRaii.Disabled(plugin.Busy || !plugin.LoggedIn)) { if (ImGui.Button("Send")) BeginTemplate(t, send: true); }
         ImGui.SameLine();
         if (ImGui.Button("Duplicate"))
         {
@@ -522,23 +558,33 @@ public sealed class MainWindow : Window
             ImGui.Separator();
             var when = DateTimeOffset.FromUnixTimeSeconds(h.SentUnix).ToLocalTime().ToString("MMM d HH:mm");
             ImGui.TextDisabled($"{when} · {Channels.Label(h.Channel)}{(h.Target.Length > 0 ? " → " + h.Target : "")}{(h.WrapOoc ? " · OOC" : "")}");
+            if (h.IsPartial())
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(ImGuiColors.DalamudYellow, $"only {h.ChunksSent}/{h.Chunks} chunks sent");
+            }
             ImGui.TextWrapped(h.Text.Length > 300 ? h.Text[..300] + "…" : h.Text);
             if (ImGui.SmallButton($"Open in draft##h{i}"))
             {
+                // a reply reopens as a tell to the person it went to, as Resend does
                 var d = plugin.ActiveDraft;
+                var (channel, target) = h.ResendRoute();
                 d.Text = h.Text;
-                d.Channel = h.Channel;
+                d.Channel = channel;
                 d.WrapOoc = h.WrapOoc;
-                if (h.Channel == Channel.Tell) d.TellTarget = h.Target;
+                if (channel == Channel.Tell) d.TellTarget = target;
                 plugin.SaveConfig();
             }
 
             ImGui.SameLine();
-            using (ImRaii.Disabled(plugin.Busy))
+            using (ImRaii.Disabled(plugin.Busy || !plugin.LoggedIn))
             {
                 // A reply is resent to the person it went to, not to whoever told you last.
                 if (ImGui.SmallButton($"Resend##r{i}"))
-                    plugin.Post(h.Text, h.Channel == Channel.Reply ? Channel.Tell : h.Channel, h.Target, h.WrapOoc);
+                {
+                    var (channel, target) = h.ResendRoute();
+                    plugin.Post(h.Text, channel, target, h.WrapOoc);
+                }
             }
         }
     }
@@ -650,7 +696,7 @@ public sealed class MainWindow : Window
             foreach (var w in Config.UserWords.Order().ToList())
             {
                 ImGui.SameLine();
-                if (ImGui.SmallButton($"{w}##uw")) { Config.UserWords.Remove(w); spellCache = ("\u0000", []); plugin.SaveConfig(); }
+                if (ImGui.SmallButton($"{w}##uw")) { Config.UserWords.Remove(w); spellCache = ("\u0000", [], []); plugin.SaveConfig(); }
             }
         }
     }

@@ -88,10 +88,14 @@ public static partial class Splitter
             }
 
             foreach (var m in stack) warnings.Add($"Unclosed {m.Name} marker {m.Open}…{m.Close}.");
+            foreach (var m in StrayMarkers(para, usable))
+            {
+                var w = $"A {m.Open} that neither opens nor closes a {m.Name} marker is left as typed.";
+                if (!warnings.Contains(w)) warnings.Add(w);
+            }
         }
 
         if (bodies.Count > MaxChunks) problems.Add($"{bodies.Count} chunks — the limit is {MaxChunks} per post. Split it into two posts.");
-        if (bodies.Count > 0 && bodies[0].StartsWith('/')) problems.Add("A post cannot start with / (it would read as a command).");
 
         var chunks = new List<string>(bodies.Count);
         for (var i = 0; i < bodies.Count; i++)
@@ -99,6 +103,11 @@ public static partial class Splitter
             var body = wrapOoc ? ooc.Open + bodies[i] + ooc.Close : bodies[i];
             chunks.Add(i < bodies.Count - 1 ? body + FormatContinuation(continuation, i + 1, bodies.Count) : body);
         }
+
+        // The same check Post makes before queueing, on every chunk, so the preview and Send always agree.
+        for (var i = 0; i < chunks.Count; i++)
+            if (Channels.WhyNotSendable(prefix, chunks[i]) is { } why)
+                problems.Add($"Chunk {i + 1} cannot be sent: it {why}.");
 
         return new SplitResult(chunks, problems, warnings);
     }
@@ -111,7 +120,7 @@ public static partial class Splitter
     {
         var state = new List<MarkerPair>(start);
         var bytes = 0;
-        (int Cut, List<MarkerPair> State, int Bytes) sentence = (-1, start, 0), word = (-1, start, 0), hard = (-1, start, 0);
+        (int Cut, List<MarkerPair> State, int Bytes) sentence = (-1, start, 0), word = (-1, start, 0), hard = (-1, start, 0), anyHard = (-1, start, 0);
         var i = pos;
         while (i < para.Length)
         {
@@ -126,21 +135,27 @@ public static partial class Splitter
             i += len;
             if (i == para.Length) return new ScanResult(i, state, true);
 
-            var prev = para[i - 1];
+            if (para[i] != ' ') anyHard = (i, state, bytes);
+            if (SlashNext(para, i)) continue; // the next chunk would start with / and read as a command
+
+            // sentence punctuation may be followed by closers: "Hi." / *waves.* / 「はい。」
+            var k = i - 1;
+            while (k > pos && Trailers.Contains(para[k])) k--;
             if (para[i] == ' ')
             {
                 word = (i, state, bytes);
-                var k = i - 1;
-                while (k > pos && Trailers.Contains(para[k])) k--;
-                if (SentenceEnd.Contains(para[k])) sentence = (i, state, bytes);
+                if (SentenceEnd.Contains(para[k]) || CjkSentenceEnd.Contains(para[k])) sentence = (i, state, bytes);
+            }
+            else if (!Trailers.Contains(para[i]))
+            {
+                if (CjkSentenceEnd.Contains(para[k])) sentence = (i, state, bytes);
+                else if (CjkSoftBreak.Contains(para[k])) word = (i, state, bytes);
             }
 
-            if (CjkSentenceEnd.Contains(prev)) sentence = (i, state, bytes);
-            else if (CjkSoftBreak.Contains(prev)) word = (i, state, bytes);
             if (para[i] != ' ') hard = (i, state, bytes);
         }
 
-        var pick = sentence.Cut > 0 && sentence.Bytes * 2 >= budget ? sentence : word.Cut > 0 ? word : hard;
+        var pick = sentence.Cut > 0 && sentence.Bytes * 2 >= budget ? sentence : word.Cut > 0 ? word : hard.Cut > 0 ? hard : anyHard;
         return new ScanResult(pick.Cut, pick.State, false);
     }
 
@@ -164,19 +179,25 @@ public static partial class Splitter
         return spans;
     }
 
+    private static bool SlashNext(string para, int i)
+    {
+        while (i < para.Length && para[i] == ' ') i++;
+        return i < para.Length && para[i] == '/';
+    }
+
     // Applies a marker token at i to the open-marker stack and returns its length, or 0 when none starts here.
     private static int ApplyMarker(string s, int i, List<MarkerPair> stack, List<MarkerPair> markers)
     {
         foreach (var m in markers)
         {
             var open = stack.LastIndexOf(m);
-            if (open >= 0 && s.AsSpan(i).StartsWith(m.Close, StringComparison.Ordinal))
+            if (open >= 0 && s.AsSpan(i).StartsWith(m.Close, StringComparison.Ordinal) && CanClose(s, i, m))
             {
                 stack.RemoveAt(open);
                 return m.Close.Length;
             }
 
-            if (s.AsSpan(i).StartsWith(m.Open, StringComparison.Ordinal) && (m.Open != m.Close || open < 0))
+            if (s.AsSpan(i).StartsWith(m.Open, StringComparison.Ordinal) && (m.Open != m.Close || open < 0) && CanOpen(s, i, m))
             {
                 stack.Add(m);
                 return m.Open.Length;
@@ -184,6 +205,55 @@ public static partial class Splitter
         }
 
         return 0;
+    }
+
+    // An opener starts a word: not glued to a letter or digit before it (5*3, 6"), not an emoticon mouth (:( ;( :-( :*),
+    // and for a symmetric pair such as * not followed by a space (2 * 3).
+    private static bool CanOpen(string s, int i, MarkerPair m)
+    {
+        if (i > 0 && char.IsLetterOrDigit(s[i - 1])) return false;
+        if (AfterEmoticonEyes(s, i)) return false;
+        var after = i + m.Open.Length;
+        return m.Open != m.Close || (after < s.Length && !char.IsWhiteSpace(s[after]));
+    }
+
+    // A closer ends a word: not an emoticon mouth ("(brb :) )"); a symmetric one also not after a space or glued to
+    // a letter or digit after it.
+    private static bool CanClose(string s, int i, MarkerPair m)
+    {
+        if (AfterEmoticonEyes(s, i)) return false;
+        if (m.Open != m.Close) return true;
+        if (i == 0 || char.IsWhiteSpace(s[i - 1])) return false;
+        var after = i + m.Close.Length;
+        return after >= s.Length || !char.IsLetterOrDigit(s[after]);
+    }
+
+    private static bool AfterEmoticonEyes(string s, int i)
+    {
+        var k = i - 1;
+        if (k >= 0 && s[k] == '-') k--;
+        return k >= 0 && ":;=".Contains(s[k]);
+    }
+
+    // Symmetric markers left as typed although they look like one: shaped like a closer (after a letter or
+    // punctuation, ending the word) with none open, or like an opener while that pair is already open. Probably a missing marker, so it is
+    // reported; 5*3, 2 * 3, :* and 6" are not.
+    private static IEnumerable<MarkerPair> StrayMarkers(string para, List<MarkerPair> markers)
+    {
+        var stack = new List<MarkerPair>();
+        for (var i = 0; i < para.Length;)
+        {
+            var len = ApplyMarker(para, i, stack, markers);
+            if (len > 0) { i += len; continue; }
+            foreach (var m in markers)
+            {
+                if (m.Open != m.Close || !para.AsSpan(i).StartsWith(m.Open, StringComparison.Ordinal)) continue;
+                var closerShaped = i > 0 && !char.IsWhiteSpace(para[i - 1]) && !char.IsDigit(para[i - 1]) && CanClose(para, i, m);
+                if (closerShaped || CanOpen(para, i, m)) yield return m;
+            }
+
+            i++;
+        }
     }
 
     public static int Bytes(string s) => Encoding.UTF8.GetByteCount(s);

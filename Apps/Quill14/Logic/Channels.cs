@@ -43,9 +43,17 @@ public static partial class Channels
     public static bool IsValidTarget(string? target) => target is not null && TargetRegex().IsMatch(target.Trim());
 
     /// <summary>One line the game will take as chat, not as a command of its own.</summary>
-    public static bool IsSendable(string prefix, string body) =>
-        body.Length > 0 && !body.StartsWith('/') && !body.Any(char.IsControl) &&
-        Encoding.UTF8.GetByteCount(prefix) + 1 + Encoding.UTF8.GetByteCount(body) <= MaxLineBytes;
+    public static bool IsSendable(string prefix, string body) => WhyNotSendable(prefix, body) is null;
+
+    /// <summary>Why a line cannot be sent (completes "Chunk n cannot be sent: it …"), or null when it can.</summary>
+    public static string? WhyNotSendable(string prefix, string body)
+    {
+        if (body.Length == 0) return "is empty";
+        if (body.StartsWith('/')) return "starts with / (the game would read it as a command)";
+        if (body.Any(char.IsControl)) return "contains a line break or control character";
+        var bytes = Encoding.UTF8.GetByteCount(prefix) + 1 + Encoding.UTF8.GetByteCount(body);
+        return bytes > MaxLineBytes ? $"is too long ({bytes}/{MaxLineBytes} bytes)" : null;
+    }
 
     [GeneratedRegex(@"^[A-Za-z][A-Za-z'\-]{1,14} [A-Za-z][A-Za-z'\-]{1,14}@[A-Za-z]{3,16}$")]
     private static partial Regex TargetRegex();

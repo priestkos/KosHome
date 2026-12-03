@@ -1,4 +1,5 @@
 using Dalamud.Game.Chat;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.Command;
 using Dalamud.Game.Text;
@@ -26,6 +27,7 @@ public sealed class Plugin : IKosApp
     private readonly ICommandManager commandManager;
     private readonly IChatGui chatGui;
     private readonly IClientState clientState;
+    private readonly ICondition condition;
     private readonly IPlayerState playerState;
     private readonly IFramework framework;
     private readonly ITargetManager targetManager;
@@ -35,10 +37,11 @@ public sealed class Plugin : IKosApp
     private readonly Outbox outbox = new();
     private readonly Dictionary<string, string> lastPicks = [];
     private (string Prefix, List<string> Bodies, HistoryEntry Entry)? pending;
+    private (HistoryEntry Entry, int Total)? inFlight; // the post the outbox is sending; goes to History when it ends
     private bool probeRequested;
     private string lastTellRaw = "";
     private volatile SpellChecker? spell;
-    private (string Text, string Prefix, string Cont, bool Wrap, string Markers, SplitResult Result) splitCache = ("", "", "", false, "", new SplitResult([], [], []));
+    private readonly SplitCache splitCache = new();
 
     public Configuration Config { get; }
     public string? LastError { get; set; }
@@ -51,11 +54,18 @@ public sealed class Plugin : IKosApp
     public Outbox Outbox => outbox;
     public bool Busy => outbox.Active || pending is not null;
 
+    /// <summary>Send is offered only while logged in: a post is never held over to the next login.</summary>
+    public bool LoggedIn => clientState.IsLoggedIn;
+
+    /// <summary>Bumped on every save, so the window can rebuild its cached lists only when something changed.</summary>
+    public int ConfigVersion { get; private set; }
+
     public Plugin(
         IDalamudPluginInterface pluginInterface,
         ICommandManager commandManager,
         IChatGui chatGui,
         IClientState clientState,
+        ICondition condition,
         IPlayerState playerState,
         IFramework framework,
         ITargetManager targetManager,
@@ -65,6 +75,7 @@ public sealed class Plugin : IKosApp
         this.commandManager = commandManager;
         this.chatGui = chatGui;
         this.clientState = clientState;
+        this.condition = condition;
         this.playerState = playerState;
         this.framework = framework;
         this.targetManager = targetManager;
@@ -111,7 +122,11 @@ public sealed class Plugin : IKosApp
 
     public void OpenSettings() => window.OpenSettings();
 
-    public void SaveConfig() => AppConfig.Save(pluginInterface, "Quill14", Config);
+    public void SaveConfig()
+    {
+        ConfigVersion++;
+        AppConfig.Save(pluginInterface, "Quill14", Config);
+    }
 
     public Draft ActiveDraft => Config.Drafts[Math.Clamp(Config.ActiveDraft, 0, Config.Drafts.Count - 1)];
 
@@ -125,30 +140,21 @@ public sealed class Plugin : IKosApp
     public string? Prefix(Channel channel, string tellTarget) => Channels.Prefix(channel, tellTarget, LastTellSender);
 
     /// <summary>Split preview for the window, cached so an unchanged draft is not re-split every frame.</summary>
-    public SplitResult Split(string text, string prefix, bool wrapOoc)
-    {
-        var markers = string.Join('\u0001', Config.Markers.Select(m => $"{m.Open}\u0002{m.Close}\u0002{m.Ooc}"));
-        var c = splitCache;
-        if (c.Text != text || c.Prefix != prefix || c.Cont != Config.Continuation || c.Wrap != wrapOoc || c.Markers != markers)
-            splitCache = (text, prefix, Config.Continuation, wrapOoc, markers, Splitter.Split(text, prefix, Config.Markers, Config.Continuation, wrapOoc));
-        return splitCache.Result;
-    }
+    public SplitResult Split(string text, string prefix, bool wrapOoc) =>
+        splitCache.Get(text, prefix, Config.Markers, Config.Continuation, wrapOoc);
 
     public IEnumerable<Template> VisibleTemplates =>
         Config.Templates.Where(t => t.CharacterId == 0 || t.CharacterId == MyContentId);
 
-    /// <summary>Resolves a template for use and counts the use (for search order).</summary>
-    public Resolved UseTemplate(Template t, IReadOnlyDictionary<string, string> fills)
-    {
-        var r = Templates.Resolve(t.Body, Context(), fills, lastPicks, Random.Shared);
-        if (r.Missing.Count == 0)
-        {
-            t.Uses++;
-            t.LastUsedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            SaveConfig();
-        }
+    public Resolved ResolveTemplate(Template t, IReadOnlyDictionary<string, string> fills) =>
+        Templates.Resolve(t.Body, Context(), fills, lastPicks, Random.Shared);
 
-        return r;
+    /// <summary>Runs a template use (insert, or queue a post) and counts it for search order only when it succeeded.</summary>
+    public bool UseTemplate(Template t, Func<bool> use)
+    {
+        if (!Templates.UseIf(t, use, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) return false;
+        SaveConfig();
+        return true;
     }
 
     /// <summary>
@@ -158,6 +164,7 @@ public sealed class Plugin : IKosApp
     public bool Post(string text, Channel channel, string tellTarget, bool wrapOoc)
     {
         LastError = null;
+        if (!clientState.IsLoggedIn) return Fail("Log in first: nothing is sent or held while logged out.");
         if (Busy) return Fail("A post is still being sent. Stop it or wait.");
         var prefix = Prefix(channel, tellTarget);
         if (prefix is null)
@@ -166,8 +173,9 @@ public sealed class Plugin : IKosApp
         var split = Splitter.Split(text, prefix, Config.Markers, Config.Continuation, wrapOoc);
         if (split.Problems.Count > 0) return Fail(split.Problems[0]);
         if (split.Chunks.Count == 0) return Fail("Nothing to send.");
-        var bad = split.Chunks.FindIndex(c => !Channels.IsSendable(prefix, c));
-        if (bad >= 0) return Fail($"Chunk {bad + 1} cannot be sent (line break, control character, or too long).");
+        for (var i = 0; i < split.Chunks.Count; i++)
+            if (Channels.WhyNotSendable(prefix, split.Chunks[i]) is { } why)
+                return Fail($"Chunk {i + 1} cannot be sent: it {why}.");
 
         var target = channel == Channel.Reply ? LastTellSender : channel == Channel.Tell ? tellTarget.Trim() : "";
         pending = (prefix, split.Chunks, new HistoryEntry
@@ -184,9 +192,19 @@ public sealed class Plugin : IKosApp
     public void Stop()
     {
         var left = outbox.Count - outbox.Next;
-        outbox.Stop();
+        EndPost();
         pending = null;
         if (left > 0) Alert($"Stopped: {left} chunk(s) not sent.");
+    }
+
+    // Ends the post in flight (finished, stopped, failed or logged out) and records in History what actually went out.
+    private void EndPost()
+    {
+        var sent = outbox.Next;
+        outbox.Stop();
+        if (inFlight is not { } f) return;
+        inFlight = null;
+        if (HistoryLog.Record(Config.History, f.Entry, sent, f.Total, Configuration.MaxHistory)) SaveConfig();
     }
 
     private bool Fail(string message)
@@ -252,7 +270,7 @@ public sealed class Plugin : IKosApp
 
     private void OnLogout(int type, int code)
     {
-        outbox.Stop();
+        EndPost();
         pending = null;
         LastTellSender = "";
     }
@@ -265,7 +283,17 @@ public sealed class Plugin : IKosApp
             Probe();
         }
 
-        if (!clientState.IsLoggedIn) return;
+        var betweenAreas = condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51];
+        switch (SendGate.Decide(clientState.IsLoggedIn, betweenAreas))
+        {
+            case SendTick.DropPending:
+                // nothing posts on login: a post pressed or left over while logged out is dropped, not held
+                pending = null;
+                if (outbox.Active) EndPost();
+                return;
+            case SendTick.Pause:
+                return; // zone change: hold the post and carry on after the load
+        }
 
         if (pending is { } p)
         {
@@ -278,16 +306,27 @@ public sealed class Plugin : IKosApp
                 return;
             }
 
-            outbox.Start(p.Bodies.Select(b => $"{p.Prefix} {b}").ToList(), Config.StepMode);
-            Config.History.Insert(0, p.Entry);
-            if (Config.History.Count > Configuration.MaxHistory) Config.History.RemoveAt(Configuration.MaxHistory);
-            SaveConfig();
+            if (outbox.Start(p.Bodies.Select(b => $"{p.Prefix} {b}").ToList(), Config.StepMode))
+                inFlight = (p.Entry, p.Bodies.Count);
         }
 
-        if (outbox.Due(Environment.TickCount64, Config.SpacingMs + Random.Shared.Next(JitterMs)) is { } line && !Send(line))
+        if (outbox.Due(Environment.TickCount64, Config.SpacingMs + Random.Shared.Next(JitterMs)) is { } line)
         {
-            outbox.Stop();
-            LastError = "The chat box was not available; the rest of the post was not sent.";
+            if (!Send(line))
+            {
+                var sent = outbox.Next - 1; // Due counted the line that just failed
+                var total = outbox.Count;
+                var entry = inFlight;
+                inFlight = null;
+                outbox.Stop();
+                if (entry is { } f && HistoryLog.Record(Config.History, f.Entry, sent, total, Configuration.MaxHistory)) SaveConfig();
+                LastError = $"The chat box was not available: {sent} of {total} chunk(s) sent, the rest was not sent.";
+                Alert(LastError);
+            }
+            else if (!outbox.Active)
+            {
+                EndPost(); // last chunk out
+            }
         }
     }
 
