@@ -9,7 +9,8 @@ using KosLib;
 
 namespace KosHome.Apps.DataCompressor.Windows;
 
-/// <summary>Preview (scan, per-texture plan, confirm), Backups (restore, forget, prune) and New installs.</summary>
+/// <summary>Preview (scan, per-texture plan, confirm one mod at a time), Backups (restore, forget, prune; plus the old
+/// location read-only) and New installs.</summary>
 internal sealed class MainWindow : Window
 {
     private readonly DataCompressorPlugin app;
@@ -19,12 +20,9 @@ internal sealed class MainWindow : Window
     private string? picked;
     private string listFilter = string.Empty;
     private bool showIdle;
-    private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-    private IReadOnlyList<ModPlan>? plansSeen;
 
     // Confirmation state, filled when a dialog opens so its numbers do not move while it is shown.
-    private List<ModPlan> confirmPlans = [];
+    private ModPlan? confirmPlan;
     private long confirmBackupBytes;
     private string? confirmRoom;
     private bool openApply, openForget, openRestoreAll, openPrune;
@@ -101,6 +99,14 @@ internal sealed class MainWindow : Window
                 RefreshMods();
         }
 
+        if (app.Config.BackupFolder is null)
+        {
+            Kos.Callout(BackupFolder.NoneChosenMessage, ImGuiColors.DalamudOrange);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Settings"))
+                app.OpenSettings();
+        }
+
         if (app.Busy)
         {
             var total = Math.Max(1, app.JobTotal);
@@ -122,7 +128,7 @@ internal sealed class MainWindow : Window
     private void DrawPreview()
     {
         Kos.Section("Scan");
-        ImGui.TextWrapped("Scanning only reads. Nothing is written until you confirm, and every file replaced is backed up first.");
+        ImGui.TextWrapped("Scanning only reads. Each mod is compressed on its own, only after you confirm it, and every file replaced is backed up first.");
         using (ImRaii.Disabled(app.Busy || modsRoot is null))
         {
             if (Kos.IconButton(FontAwesomeIcon.Tshirt, "Scan what I'm wearing", "The mods supplying your character's loaded textures right now."))
@@ -168,7 +174,6 @@ internal sealed class MainWindow : Window
             RefreshMods();
 
         var plans = app.Plans;
-        SyncSelection(plans);
         Kos.Section("Preview");
         if (plans.Count == 0)
         {
@@ -176,24 +181,9 @@ internal sealed class MainWindow : Window
             return;
         }
 
-        var chosen = plans.Where(p => p.ChangeCount > 0 && selected.Contains(p.Scan.ModDir)).ToList();
         Kos.KeyValue("Can shrink", $"{plans.Sum(p => p.ChangeCount)} texture(s) in {plans.Count(p => p.ChangeCount > 0)} of {plans.Count} mod(s)");
         Kos.KeyValue("Disk saving", $"{Units.Bytes(plans.Sum(p => p.Saving))} (video memory about {Units.Bytes(plans.Sum(p => p.VramSaving))})");
-        Kos.KeyValue("Selected", $"{chosen.Sum(p => p.ChangeCount)} texture(s), {Units.Bytes(chosen.Sum(p => p.Saving))}");
-
-        using (ImRaii.Disabled(app.CannotWriteReason() is not null || chosen.Count == 0 || modsRoot is null))
-        {
-            if (Kos.PrimaryButton(FontAwesomeIcon.Compress, "Compress selected...", app.CannotWriteReason() ?? "Shows the totals and asks before writing."))
-                BeginApply(chosen);
-        }
-
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Select all"))
-            foreach (var p in plans.Where(p => p.ChangeCount > 0)) selected.Add(p.Scan.ModDir);
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Select none"))
-            selected.Clear();
-        ImGui.SameLine();
+        ImGui.TextDisabled("Mod by mod: use the Compress button on a mod's row.");
         ImGui.Checkbox("Show mods with nothing to do", ref showIdle);
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##listfilter", "Filter mods", ref listFilter, 128);
@@ -209,32 +199,19 @@ internal sealed class MainWindow : Window
         }
     }
 
-    /// <summary>New mods with something to do start selected; the user's own ticks are kept across re-plans.</summary>
-    private void SyncSelection(IReadOnlyList<ModPlan> plans)
-    {
-        if (ReferenceEquals(plans, plansSeen))
-            return;
-        plansSeen = plans;
-        foreach (var p in plans)
-        {
-            if (seen.Add(p.Scan.ModDir) && p.ChangeCount > 0)
-                selected.Add(p.Scan.ModDir);
-        }
-    }
-
     private void DrawModPlan(ModPlan plan)
     {
         var dir = plan.Scan.ModDir;
         using var id = ImRaii.PushId(dir);
-        var on = selected.Contains(dir);
-        using (ImRaii.Disabled(plan.ChangeCount == 0))
+        var cannot = app.CannotCompressReason();
+        using (ImRaii.Disabled(cannot is not null || plan.ChangeCount == 0 || modsRoot is null))
         {
-            if (ImGui.Checkbox("##sel", ref on))
-            {
-                if (on) selected.Add(dir); else selected.Remove(dir);
-            }
+            if (ImGui.SmallButton("Compress..."))
+                BeginApply(plan);
         }
 
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(cannot ?? (plan.ChangeCount == 0 ? "Nothing to compress in this mod." : "Shows this mod's totals and asks before writing."));
         ImGui.SameLine();
         var label = plan.ChangeCount > 0
             ? $"{plan.Scan.ModName}  -  {Units.Bytes(plan.Saving)} from {plan.ChangeCount} texture(s)"
@@ -317,17 +294,18 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private void BeginApply(List<ModPlan> chosen)
+    private void BeginApply(ModPlan plan)
     {
-        confirmPlans = chosen;
+        confirmPlan = plan;
         try
         {
-            confirmBackupBytes = chosen.Sum(p => app.Store.NewBackupBytes(p));
-            confirmRoom = BackupStore.CheckRoom(app.Store.TotalBytes(), confirmBackupBytes, (long)app.Config.BackupCapGb << 30, long.MaxValue, 0);
+            var store = app.Store ?? throw new InvalidOperationException(BackupFolder.NoneChosenMessage);
+            confirmBackupBytes = store.NewBackupBytes(plan);
+            confirmRoom = BackupStore.CheckRoom(store.TotalBytes(), confirmBackupBytes, (long)app.Config.BackupCapGb << 30, long.MaxValue, 0);
         }
         catch (Exception ex)
         {
-            confirmRoom = $"Could not read the backups: {ex.Message}";
+            confirmRoom = ex is InvalidOperationException ? ex.Message : $"Could not read the backups: {ex.Message}";
         }
 
         openApply = true;
@@ -337,26 +315,34 @@ internal sealed class MainWindow : Window
     {
         if (openApply)
         {
-            ImGui.OpenPopup("Compress these textures?###dcompApply");
+            ImGui.OpenPopup("Compress this mod?###dcompApply");
             openApply = false;
         }
 
         var open = true;
-        if (!ImGui.BeginPopupModal("Compress these textures?###dcompApply", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+        if (!ImGui.BeginPopupModal("Compress this mod?###dcompApply", ref open, ImGuiWindowFlags.AlwaysAutoResize))
             return;
         try
         {
-            var count = confirmPlans.Sum(p => p.ChangeCount);
-            ImGui.TextUnformatted($"{count} texture(s) in {confirmPlans.Count} mod(s); disk saving {Units.Bytes(confirmPlans.Sum(p => p.Saving))}.");
-            ImGui.TextUnformatted($"First, {Units.Bytes(confirmBackupBytes)} of originals are copied to the backup store (cap {app.Config.BackupCapGb} GB).");
+            if (confirmPlan is not { } plan)
+            {
+                ImGui.CloseCurrentPopup();
+                return;
+            }
+
+            ImGui.TextUnformatted($"{plan.Scan.ModName}: {plan.ChangeCount} texture(s); disk saving {Units.Bytes(plan.Saving)}.");
+            ImGui.TextUnformatted($"First, {Units.Bytes(confirmBackupBytes)} of originals are copied to {app.Store?.Root ?? "(no backup folder)"} " +
+                                  $"(cap {app.Config.BackupCapGb} GB).");
             ImGui.TextUnformatted("Each file is replaced in one step only after its backup is checked. Penumbra then reloads the mod.");
             if (confirmRoom is not null)
                 Kos.Callout(confirmRoom, ImGuiColors.DalamudRed);
-            using (ImRaii.Disabled(confirmRoom is not null || app.CannotWriteReason() is not null || modsRoot is null))
+            if (app.CannotCompressReason() is { } cannot)
+                Kos.Callout(cannot, ImGuiColors.DalamudOrange);
+            using (ImRaii.Disabled(confirmRoom is not null || app.CannotCompressReason() is not null || modsRoot is null))
             {
                 if (ImGui.Button("Back up and compress"))
                 {
-                    app.StartApply(modsRoot!, confirmPlans);
+                    app.StartApply(modsRoot!, plan);
                     ImGui.CloseCurrentPopup();
                 }
             }
@@ -376,6 +362,16 @@ internal sealed class MainWindow : Window
     private void DrawBackups()
     {
         var backups = app.Backups;
+        var store = app.Store;
+        if (app.OldBackups.Count > 0)
+            DrawOldBackups();
+        if (store is null)
+        {
+            Kos.EmptyState("No backup folder chosen. Choose one in Settings; nothing is compressed until then.");
+            return;
+        }
+
+        ImGui.TextDisabled($"Folder: {store.Root}");
         var total = backups.Sum(b => b.Bytes);
         var cap = (long)app.Config.BackupCapGb << 30;
         Kos.KeyValue("Backups", $"{Units.Bytes(total)} of {app.Config.BackupCapGb} GB in {backups.Count} mod(s)");
@@ -385,7 +381,7 @@ internal sealed class MainWindow : Window
             app.RefreshBackups();
         ImGui.SameLine();
         if (ImGui.SmallButton("Open backup folder"))
-            OpenFolder(app.Store.Root);
+            OpenFolder(store.Root);
 
         using (ImRaii.Disabled(app.CannotWriteReason() is not null || backups.Count == 0 || modsRoot is null))
         {
@@ -434,12 +430,12 @@ internal sealed class MainWindow : Window
                 using (ImRaii.Disabled(app.CannotWriteReason() is not null || modsRoot is null))
                 {
                     if (ImGui.SmallButton("Restore"))
-                        app.StartRestore(modsRoot!, [b.ModDir], force: false);
+                        app.StartRestore(store, modsRoot!, [b.ModDir], force: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         ImGui.SetTooltip("Files changed since DataCompressor wrote them (a mod update) are skipped.");
                     ImGui.SameLine();
                     if (ImGui.SmallButton("Restore anyway"))
-                        app.StartRestore(modsRoot!, [b.ModDir], force: true);
+                        app.StartRestore(store, modsRoot!, [b.ModDir], force: true);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         ImGui.SetTooltip("Also puts back files that changed since (undoes a mod update for those files).");
                     ImGui.SameLine();
@@ -455,6 +451,27 @@ internal sealed class MainWindow : Window
         {
             ImGui.EndTable();
         }
+    }
+
+    /// <summary>Backups left in pluginConfigs/KosHome/DataCompressor/backups by the first build: shown read-only, with
+    /// Restore (from that folder) and nothing else.</summary>
+    private void DrawOldBackups()
+    {
+        Kos.Section("Old location (read-only)");
+        ImGui.TextWrapped($"Backups found in {app.OldStore.Root}. They can be restored from there; new backups go to your chosen folder.");
+        foreach (var b in app.OldBackups)
+        {
+            using var id = ImRaii.PushId("old-" + b.ModDir);
+            ImGui.TextUnformatted($"{b.ModName}: {b.Files} file(s), {Units.Bytes(b.Bytes)}");
+            ImGui.SameLine();
+            using (ImRaii.Disabled(app.CannotWriteReason() is not null || modsRoot is null))
+            {
+                if (ImGui.SmallButton("Restore"))
+                    app.StartRestore(app.OldStore, modsRoot!, [b.ModDir], force: false);
+            }
+        }
+
+        ImGui.Separator();
     }
 
     private void DrawForgetDialog()
@@ -505,11 +522,11 @@ internal sealed class MainWindow : Window
         try
         {
             ImGui.TextUnformatted($"Put the original textures back in all {app.Backups.Count} mod(s)? Files changed since are skipped.");
-            using (ImRaii.Disabled(app.CannotWriteReason() is not null || modsRoot is null))
+            using (ImRaii.Disabled(app.CannotWriteReason() is not null || modsRoot is null || app.Store is null))
             {
                 if (ImGui.Button("Restore all"))
                 {
-                    app.StartRestore(modsRoot!, app.Backups.Select(b => b.ModDir).ToList(), force: false);
+                    app.StartRestore(app.Store!, modsRoot!, app.Backups.Select(b => b.ModDir).ToList(), force: false);
                     ImGui.CloseCurrentPopup();
                 }
             }

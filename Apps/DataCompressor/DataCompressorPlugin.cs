@@ -51,9 +51,11 @@ public sealed class DataCompressorPlugin : IKosApp
         if (changed)
             SaveConfig();
 
-        var home = Path.Combine(pi.GetPluginConfigDirectory(), AppId);
-        Store = new BackupStore(Path.Combine(home, "backups"));
-        StagingDir = Path.Combine(home, "staging");
+        Home = Path.Combine(pi.GetPluginConfigDirectory(), AppId);
+        // The first build kept backups here. Never used in game, but if an index turns up it is shown read-only with Restore.
+        OldStore = new BackupStore(Path.Combine(Home, "backups"));
+        Store = Config.BackupFolder is { } chosen ? new BackupStore(chosen) : null;
+        StagingDir = Path.Combine(Home, "staging");
         Penumbra = new PenumbraBridge(pi, framework, OnModAdded);
         AetherPressLoaded = CheckAetherPress();
 
@@ -74,7 +76,14 @@ public sealed class DataCompressorPlugin : IKosApp
 
     internal Configuration Config { get; }
 
-    internal BackupStore Store { get; }
+    /// <summary>The backups in the folder the user chose; null until he chooses one (nothing is compressed then).
+    /// Replaced only by <see cref="SetBackupFolder"/>, which refuses while it holds backups or a job runs.</summary>
+    internal BackupStore? Store { get; private set; }
+
+    /// <summary>pluginConfigs/KosHome/DataCompressor/backups, where the first build kept backups: read-only, Restore only.</summary>
+    internal BackupStore OldStore { get; }
+
+    internal string Home { get; }
 
     internal string StagingDir { get; }
 
@@ -93,6 +102,9 @@ public sealed class DataCompressorPlugin : IKosApp
 
     /// <summary>Backup rows, refreshed after every job and on demand.</summary>
     internal IReadOnlyList<BackupSummary> Backups { get; private set; } = [];
+
+    /// <summary>Backups found in the old location (normally none).</summary>
+    internal IReadOnlyList<BackupSummary> OldBackups { get; private set; } = [];
 
     internal volatile string JobText = string.Empty;
     internal volatile string LastResult = string.Empty;
@@ -134,6 +146,66 @@ public sealed class DataCompressorPlugin : IKosApp
         if (!Penumbra.Ok)
             return Penumbra.Problem;
         return Busy ? "Another job is running." : null;
+    }
+
+    /// <summary>Why a mod cannot be compressed now: everything <see cref="CannotWriteReason"/> checks, plus a chosen
+    /// backup folder. Restoring does not need one.</summary>
+    internal string? CannotCompressReason() => CannotWriteReason() ?? BackupFolder.CompressBlock(Config.BackupFolder);
+
+    // ---- Backup folder ---------------------------------------------------------------------------------------------
+
+    /// <summary>Folders a backup folder must not be in: the Penumbra mod folder (from Penumbra's GetModDirectory), the
+    /// game install, and DataCompressor's own config folder (staging and the old backups).</summary>
+    internal (string Label, string? Root)[] ForbiddenRoots() =>
+    [
+        ("the Penumbra mod folder", Penumbra.ModDirectory()),
+        ("the game folder", GameInstallDir()),
+        ("DataCompressor's own folder", Home),
+    ];
+
+    /// <summary>The game runs as &lt;install&gt;\game\ffxiv_dx11.exe (XIVLauncher's GamePath is &lt;install&gt;, and the exe
+    /// sits in its game sub-folder); the whole install is refused.</summary>
+    private static string? GameInstallDir()
+    {
+        try
+        {
+            var exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+            if (string.IsNullOrEmpty(exeDir))
+                return null;
+            return string.Equals(Path.GetFileName(exeDir), "game", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(exeDir) ?? exeDir : exeDir;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Sets (or clears, with null) the backup folder after the checks. Returns why it was refused, or null.
+    /// Never moves files: a folder holding backups cannot be changed until they are restored or forgotten.</summary>
+    internal string? SetBackupFolder(string? path)
+    {
+        if (Busy)
+            return "Wait for the running job to finish.";
+        var current = SafeList(Store);
+        if (BackupFolder.CanChange(current.Count) is { } blocked)
+            return blocked;
+        if (path is null)
+        {
+            Config.BackupFolder = null;
+            Store = null;
+        }
+        else
+        {
+            if (BackupFolder.Validate(path, ForbiddenRoots()) is { } why)
+                return why;
+            var full = Path.GetFullPath(path);
+            Config.BackupFolder = full;
+            Store = new BackupStore(full);
+        }
+
+        SaveConfig();
+        RefreshBackups();
+        return null;
     }
 
     // ---- Settings import -------------------------------------------------------------------------------------------
@@ -226,7 +298,9 @@ public sealed class DataCompressorPlugin : IKosApp
         var backups = SafeBackups();
         Print($"Penumbra: {Penumbra.Problem ?? "OK"} (API {Penumbra.Version.Breaking}.{Penumbra.Version.Feature}); mod folder: {dir ?? "unknown"}; " +
               $"{mods.Count} mods; AetherPress loaded: {(AetherPressLoaded ? "yes, writing blocked" : "no")}; " +
+              $"backup folder: {Config.BackupFolder ?? "none chosen (compressing is off)"}; " +
               $"backups: {backups.Count} mods, {Units.Bytes(backups.Sum(b => b.Bytes))} of {Config.BackupCapGb} GB; " +
+              $"old location: {SafeList(OldStore).Count} mods; " +
               $"settings imported: {Config.ImportedFrom ?? "no"}.");
     }
 
@@ -253,14 +327,13 @@ public sealed class DataCompressorPlugin : IKosApp
                 return;
             try
             {
-                switch (Config.OnInstall)
+                var (action, why) = InstallPolicy.Decide(Config.OnInstall, Store is not null);
+                switch (action)
                 {
-                    case InstallMode.Ask:
-                        if (!NewInstalls.Contains(modDir, StringComparer.OrdinalIgnoreCase))
-                            NewInstalls.Add(modDir);
-                        Notify("New Penumbra mod", $"{modDir}: open DataCompressor to preview its textures.", NotificationType.Info);
+                    case InstallAction.Ask:
+                        AskAbout(modDir, why);
                         break;
-                    case InstallMode.Automatic:
+                    case InstallAction.Compress:
                         // A short wait so Penumbra (or the user, for a mod made by hand) finishes with the folder first.
                         autoQueue.Enqueue((modDir, DateTime.UtcNow.AddSeconds(15)));
                         break;
@@ -272,7 +345,16 @@ public sealed class DataCompressorPlugin : IKosApp
             }
         });
 
-    /// <summary>Starts queued automatic runs one at a time (framework thread).</summary>
+    /// <summary>Lists a new mod under "New installs" and says so (framework thread).</summary>
+    private void AskAbout(string modDir, string? why)
+    {
+        if (!NewInstalls.Contains(modDir, StringComparer.OrdinalIgnoreCase))
+            NewInstalls.Add(modDir);
+        Notify("New Penumbra mod", $"{modDir}: open DataCompressor to preview its textures." + (why is null ? string.Empty : " " + why),
+               why is null ? NotificationType.Info : NotificationType.Warning);
+    }
+
+    /// <summary>Starts queued automatic runs one at a time, one mod each (framework thread).</summary>
     private void OnUpdate(IFramework _)
     {
         if (autoQueue.Count == 0 || Busy || disposed)
@@ -281,9 +363,16 @@ public sealed class DataCompressorPlugin : IKosApp
         if (DateTime.UtcNow < at)
             return;
         autoQueue.Dequeue();
-        if (Config.OnInstall != InstallMode.Automatic)
+        var (action, askWhy) = InstallPolicy.Decide(Config.OnInstall, Store is not null);
+        if (action == InstallAction.Ask)
+        {
+            AskAbout(modDir, askWhy);
             return;
-        if (CannotWriteReason() is { } why)
+        }
+
+        if (action != InstallAction.Compress)
+            return;
+        if (CannotCompressReason() is { } why)
         {
             Notify("DataCompressor", $"{modDir} was not compressed: {why}", NotificationType.Warning);
             return;
@@ -309,7 +398,7 @@ public sealed class DataCompressorPlugin : IKosApp
             return;
         }
 
-        await ApplyPlansAsync(root, [plan], ct).ConfigureAwait(false);
+        await ApplyPlanAsync(root, plan, ct).ConfigureAwait(false);
     }
 
     // ---- Jobs ------------------------------------------------------------------------------------------------------
@@ -343,7 +432,7 @@ public sealed class DataCompressorPlugin : IKosApp
             {
                 Applier.CleanStaging(StagingDir);
                 JobText = string.Empty;
-                Backups = SafeBackups();
+                RefreshBackups();
             }
         }, CancellationToken.None);
         return true;
@@ -413,12 +502,12 @@ public sealed class DataCompressorPlugin : IKosApp
         }
     }
 
-    /// <summary>Applies the given plans after the room check. Called only after the user confirmed the preview (or for
-    /// Automatic installs).</summary>
-    internal bool StartApply(string modsRoot, IReadOnlyList<ModPlan> plans) =>
-        StartJob($"Compressing {plans.Count} mod(s)", ct => ApplyPlansAsync(modsRoot, plans, ct));
+    /// <summary>Compresses ONE mod after the room check: every run is a single mod, with its own backup. Called only after
+    /// the user confirmed that mod's preview (or for an Automatic install).</summary>
+    internal bool StartApply(string modsRoot, ModPlan plan) =>
+        StartJob($"Compressing {plan.Scan.ModName}", ct => ApplyPlanAsync(modsRoot, plan, ct));
 
-    private async Task ApplyPlansAsync(string modsRoot, IReadOnlyList<ModPlan> plans, CancellationToken ct)
+    private async Task ApplyPlanAsync(string modsRoot, ModPlan plan, CancellationToken ct)
     {
         if (CannotWriteReasonExceptBusy() is { } why)
         {
@@ -426,68 +515,69 @@ public sealed class DataCompressorPlugin : IKosApp
             return;
         }
 
-        // Room for the backups: only originals not backed up yet count.
-        long needed = 0, largest = 0;
-        foreach (var p in plans)
+        // The folder is checked again here: it may have been unplugged or become unwritable since it was chosen.
+        var store = Store;
+        if (store is null || Config.BackupFolder is null)
         {
-            needed += Store.NewBackupBytes(p);
-            largest = Math.Max(largest, p.Changes.Select(t => t.Entry.Size).DefaultIfEmpty(0).Max());
+            LastResult = "Nothing was written. " + BackupFolder.NoneChosenMessage;
+            return;
         }
 
-        var free = FreeBytes(Store.Root);
-        var room = BackupStore.CheckRoom(Store.TotalBytes(), needed, (long)Config.BackupCapGb << 30, free, largest);
+        if (BackupFolder.Validate(store.Root, ForbiddenRoots()) is { } folderWhy)
+        {
+            LastResult = $"Nothing was written. Backup folder: {folderWhy}";
+            return;
+        }
+
+        // Room for the backups: only originals not backed up yet count; free space is on the backup folder's drive.
+        var needed = store.NewBackupBytes(plan);
+        var largest = plan.Changes.Select(t => t.Entry.Size).DefaultIfEmpty(0).Max();
+        var free = FreeBytes(store.Root);
+        var room = BackupStore.CheckRoom(store.TotalBytes(), needed, (long)Config.BackupCapGb << 30, free, largest);
         if (room is not null)
         {
             LastResult = "Nothing was written. " + room;
             return;
         }
 
-        var results = new List<ApplyResult>();
-        JobTotal = plans.Count;
-        for (var i = 0; i < plans.Count; i++)
+        ct.ThrowIfCancellationRequested();
+        if (AetherPressLoaded)
+            throw new OperationCanceledException();
+        JobTotal = 1;
+        var folder = Path.Combine(modsRoot, plan.Scan.ModDir);
+        ApplyResult result;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (AetherPressLoaded)
-                throw new OperationCanceledException();
-            JobDone = i;
-            var plan = plans[i];
-            var folder = Path.Combine(modsRoot, plan.Scan.ModDir);
-            ApplyResult result;
+            result = await Applier.ApplyAsync(plan, folder, store, Penumbra, StagingDir, s => JobText = s, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Penumbra re-reads the mod even after a cancel, so it never serves a stale file list.
             try
             {
-                result = await Applier.ApplyAsync(plan, folder, Store, Penumbra, StagingDir, s => JobText = s, ct).ConfigureAwait(false);
+                await OnFramework(() => Penumbra.Reload(plan.Scan.ModDir)).ConfigureAwait(false);
             }
-            finally
+            catch (OperationCanceledException)
             {
-                // Penumbra re-reads the mod even after a cancel, so it never serves a stale file list.
-                try
-                {
-                    await OnFramework(() => Penumbra.Reload(plan.Scan.ModDir)).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                }
             }
-
-            results.Add(result);
-            foreach (var f in result.Files.Where(f => !f.Written))
-                Log.Warning("DataCompressor: {Mod}/{File} kept: {Why}", plan.Scan.ModName, f.Rel, f.Message);
-            MergeScans([ModScanner.Scan(modsRoot, plan.Scan.ModDir, plan.Scan.ModName, CancellationToken.None)]);
         }
 
+        foreach (var f in result.Files.Where(f => !f.Written))
+            Log.Warning("DataCompressor: {Mod}/{File} kept: {Why}", plan.Scan.ModName, f.Rel, f.Message);
+        MergeScans([ModScanner.Scan(modsRoot, plan.Scan.ModDir, plan.Scan.ModName, CancellationToken.None)]);
+
         await OnFramework(() => Penumbra.Redraw(Config.Redraw)).ConfigureAwait(false);
-        var written = results.Sum(r => r.Written);
-        var failed = results.Sum(r => r.Failed);
-        LastResult = $"Compressed {written} texture(s) in {results.Count(r => r.Written > 0)} mod(s), saved {Units.Bytes(results.Sum(r => r.Saved))}" +
-                     (failed > 0 ? $"; {failed} kept as they were (details in /xllog)." : ".");
-        Notify("DataCompressor", LastResult, failed > 0 ? NotificationType.Warning : NotificationType.Success);
+        LastResult = $"{plan.Scan.ModName}: compressed {result.Written} texture(s), saved {Units.Bytes(result.Saved)}" +
+                     (result.Failed > 0 ? $"; {result.Failed} kept as they were (details in /xllog)." : ".");
+        Notify("DataCompressor", LastResult, result.Failed > 0 ? NotificationType.Warning : NotificationType.Success);
     }
 
     private string? CannotWriteReasonExceptBusy() =>
         AetherPressLoaded ? "AetherPress is still loaded; disable it in /xlplugins first." : Penumbra.Ok ? null : Penumbra.Problem;
 
-    /// <summary>Restores mods from their backups. Conflicting files (changed since) are skipped unless forced.</summary>
-    internal bool StartRestore(string modsRoot, IReadOnlyList<string> modDirs, bool force) =>
+    /// <summary>Restores mods from the backups in <paramref name="store"/> (the folder they were made in: the chosen one,
+    /// or the old location). Conflicting files (changed since) are skipped unless forced.</summary>
+    internal bool StartRestore(BackupStore store, string modsRoot, IReadOnlyList<string> modDirs, bool force) =>
         StartJob($"Restoring {modDirs.Count} mod(s)", async ct =>
         {
             if (CannotWriteReasonExceptBusy() is { } why)
@@ -503,7 +593,7 @@ public sealed class DataCompressorPlugin : IKosApp
                 ct.ThrowIfCancellationRequested();
                 JobDone = i;
                 JobText = $"Restoring {i + 1}/{modDirs.Count}: {modDirs[i]}";
-                var r = Store.Restore(modDirs[i], Path.Combine(modsRoot, modDirs[i]), force);
+                var r = store.Restore(modDirs[i], Path.Combine(modsRoot, modDirs[i]), force);
                 restored += r.Restored;
                 conflicts += r.Conflicts.Count;
                 errors += r.Errors.Count;
@@ -524,23 +614,34 @@ public sealed class DataCompressorPlugin : IKosApp
     internal bool StartForget(IReadOnlyList<string> modDirs) =>
         StartJob($"Forgetting {modDirs.Count} backup(s)", ct =>
         {
+            var store = Store;
+            if (store is null)
+                return Task.CompletedTask;
             foreach (var d in modDirs)
             {
                 ct.ThrowIfCancellationRequested();
-                Store.Forget(d);
+                store.Forget(d);
             }
 
             LastResult = $"Forgot {modDirs.Count} backup(s).";
             return Task.CompletedTask;
         });
 
-    internal void RefreshBackups() => Backups = SafeBackups();
-
-    private List<BackupSummary> SafeBackups()
+    internal void RefreshBackups()
     {
+        Backups = SafeBackups();
+        OldBackups = SafeList(OldStore);
+    }
+
+    private List<BackupSummary> SafeBackups() => SafeList(Store);
+
+    private List<BackupSummary> SafeList(BackupStore? store)
+    {
+        if (store is null)
+            return [];
         try
         {
-            return Store.List();
+            return store.List();
         }
         catch (Exception ex)
         {
@@ -566,13 +667,14 @@ public sealed class DataCompressorPlugin : IKosApp
     private void StartCleanup()
     {
         var modsRoot = Penumbra.ModDirectory();
+        var store = Store;
         StartJob("Tidying up", ct =>
         {
-            Store.CleanPartials();
+            store?.CleanPartials();
             Applier.CleanStaging(StagingDir);
             if (modsRoot is not null)
             {
-                foreach (var b in Store.List())
+                foreach (var b in SafeList(store).Concat(SafeList(OldStore)))
                 {
                     ct.ThrowIfCancellationRequested();
                     if (ModScanner.IsPlainFolderName(b.ModDir))

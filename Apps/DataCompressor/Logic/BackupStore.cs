@@ -107,8 +107,8 @@ internal sealed record RestoreResult(int Restored, IReadOnlyList<string> Conflic
     public bool Complete => Conflicts.Count == 0 && Errors.Count == 0;
 }
 
-/// <summary>The original bytes of every texture DataCompressor changed, kept outside the mod folder until the user
-/// restores or forgets them. Rules: the first backup of a file is the original and is never overwritten by a later run;
+/// <summary>The original bytes of every texture DataCompressor changed, kept in the folder the user chose (one
+/// sub-folder per mod, each with its own manifest.json index) until the user restores or forgets them. Rules: the first backup of a file is the original and is never overwritten by a later run;
 /// a backup is complete (copied to ".partial", hash-checked, renamed) before the mod file is touched; a restore only
 /// writes over a file that still holds what DataCompressor wrote (or the original), unless forced.</summary>
 internal sealed class BackupStore(string root)
@@ -281,12 +281,23 @@ internal sealed class BackupStore(string root)
         return new RestoreResult(restored, conflicts, errors);
     }
 
-    /// <summary>Deletes a mod's backup: its compressed files become the only copy.</summary>
+    /// <summary>Deletes a mod's backup: its compressed files become the only copy. Only what the store made is deleted
+    /// (the manifest and files/); the mod's folder goes only when nothing else is left in it, because the folder is
+    /// one the user chose and may hold files of his own.</summary>
     public void Forget(string modDir)
     {
         var dir = ModRoot(modDir);
-        if (Directory.Exists(dir))
-            Directory.Delete(dir, recursive: true);
+        if (!Directory.Exists(dir))
+            return;
+        var files = Path.Combine(dir, "files");
+        if (Directory.Exists(files))
+            Directory.Delete(files, recursive: true);
+        var manifest = ManifestPath(modDir);
+        if (File.Exists(manifest))
+            File.Delete(manifest);
+        AtomicFile.TryDelete(manifest + AtomicFile.TempSuffix);
+        if (!Directory.EnumerateFileSystemEntries(dir).Any())
+            Directory.Delete(dir);
     }
 
     public List<BackupSummary> List()
@@ -315,16 +326,23 @@ internal sealed class BackupStore(string root)
 
     public long TotalBytes() => List().Sum(b => b.Bytes);
 
-    /// <summary>Removes ".partial" copies left by an interrupted backup. Finished backups are never touched here.</summary>
+    /// <summary>Removes ".partial" copies left by an interrupted backup, looking only in each mod's files/ folder (the
+    /// only place the store writes them). Finished backups and the user's own files are never touched here.</summary>
     public int CleanPartials()
     {
         if (!Directory.Exists(Root))
             return 0;
         var removed = 0;
-        foreach (var file in Directory.EnumerateFiles(Root, "*" + PartialSuffix, SearchOption.AllDirectories))
+        foreach (var dir in Directory.EnumerateDirectories(Root))
         {
-            AtomicFile.TryDelete(file);
-            removed++;
+            var files = Path.Combine(dir, "files");
+            if (!Directory.Exists(files))
+                continue;
+            foreach (var file in Directory.EnumerateFiles(files, "*" + PartialSuffix, SearchOption.AllDirectories))
+            {
+                AtomicFile.TryDelete(file);
+                removed++;
+            }
         }
 
         return removed;
