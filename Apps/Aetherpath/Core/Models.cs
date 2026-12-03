@@ -85,6 +85,26 @@ public sealed class TravelOption
 
     public bool ConsumesTicket { get; set; }
 
+    /// <summary>True when the gil cost is more than the gil you carry (the route is then not usable).</summary>
+    public bool Unaffordable { get; set; }
+
+    /// <summary>Cast time in seconds (5 for Teleport and Return, 0 when you're already there).</summary>
+    public int CastSeconds { get; set; }
+
+    /// <summary>Loading screens on the way (teleport, zone exit, aethernet ride).</summary>
+    public int LoadScreens { get; set; }
+
+    /// <summary>Straight-line yalms to walk after landing; null when game data can't tell.</summary>
+    public double? WalkYalms { get; set; } = 0;
+
+    /// <summary>False for advice rows: they price later trips, so a time for this one means nothing.</summary>
+    public bool HasTime { get; set; } = true;
+
+    /// <summary>Cast + walk in seconds, loading screens not counted; null when the walk is unknown.</summary>
+    public int? Seconds => this.HasTime && this.WalkYalms is { } yalms
+        ? this.CastSeconds + TravelTime.WalkSeconds(yalms)
+        : null;
+
     public long Savings => Math.Max(0, (this.BaselineCost ?? this.GilCost) - this.GilCost);
 
     /// <summary>A route you can take right now for this trip.</summary>
@@ -129,4 +149,19 @@ public sealed class PlanRequest
 
     /// <summary>Territory the player is standing in (0 = unknown).</summary>
     public uint CurrentTerritoryId { get; init; }
+
+    /// <summary>Where the player stands in <see cref="CurrentTerritoryId"/>, when known.</summary>
+    public Pos? PlayerPosition { get; init; }
+
+    /// <summary>Set when the destination is the map flag: the flag's spot in <see cref="TerritoryId"/>.</summary>
+    public Pos? FlagPosition { get; init; }
+
+    /// <summary>Gil carried right now; null = unknown (no affordability check).</summary>
+    public uint? Gil { get; init; }
+
+    /// <summary>Aetheryte tickets carried (read from the bags, or typed in).</summary>
+    public int Tickets { get; init; }
+
+    /// <summary>True when <see cref="Tickets"/> was counted in the bags rather than typed in.</summary>
+    public bool TicketsFromBags { get; init; }
 }

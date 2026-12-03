@@ -40,8 +40,14 @@ public class Configuration : IPluginConfiguration
     public bool ConsiderEstates { get; set; } = true;
     public bool ConsiderMultiLeg { get; set; } = true;
 
-    /// <summary>How many aetheryte tickets you're carrying. Manual on purpose - we don't touch your bags.</summary>
+    /// <summary>Count aetheryte tickets in your bags (read-only) instead of using the number below.</summary>
+    public bool ReadTicketsFromBags { get; set; } = true;
+
+    /// <summary>How many aetheryte tickets you're carrying, when reading the bags is off.</summary>
     public int AetheryteTickets { get; set; }
+
+    /// <summary>Mark routes that cost more gil than you carry as not usable.</summary>
+    public bool CheckGil { get; set; } = true;
 
     /// <summary>List zones with no attuned aetheryte (and shard-only city districts) that an attuned aetheryte is a zone exit or aethernet hop from.</summary>
     public bool IncludeWalkInDestinations { get; set; } = true;

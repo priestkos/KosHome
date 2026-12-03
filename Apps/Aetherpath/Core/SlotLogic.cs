@@ -107,7 +107,8 @@ public static class SlotLogic
         bool isFree,
         bool isFavored,
         bool baseIsExact,
-        uint unknownEstimate)
+        uint unknownEstimate,
+        long? exactFavoredCost = null)
     {
         if (isLive)
             return (liveCost, baseCost != null || liveCost == 0, baseCost);
@@ -121,6 +122,10 @@ public static class SlotLogic
         // so the caller passes an estimate - the dearest full price it can see - and it stays inexact.
         if (baseline == null)
             return (unknownEstimate, false, null);
+
+        // With the fee formula verified against the live list, the favored price is the game's own sum.
+        if (isFavored && exactFavoredCost is { } favored)
+            return ((uint)favored, true, baseline);
 
         if (isFavored)
             return (ApplyFavoured(baseline.Value), false, baseline);
@@ -231,6 +236,30 @@ public static class SlotLogic
     /// <summary>The price the "cheapest" star goes to: the lowest route you can take right now (advice rows never count).</summary>
     public static long? CheapestNow(IEnumerable<TravelOption> plan)
         => plan.Where(o => o.IsRouteNow).Select(o => (long?)o.GilCost).Min();
+
+    /// <summary>The time the "quickest" mark goes to: the shortest known time among routes you can take now.</summary>
+    public static int? QuickestNow(IEnumerable<TravelOption> plan)
+        => plan.Where(o => o.IsRouteNow).Select(o => o.Seconds).Where(s => s != null).Min();
+
+    /// <summary>
+    /// Mark rows that cost more gil than you carry as unusable. Advice rows (later trips) are left alone; ticket
+    /// rows cost 0 gil, so they never trip it. Null gil = unknown, nothing marked.
+    /// </summary>
+    public static void MarkUnaffordable(IEnumerable<TravelOption> options, uint? gil)
+    {
+        if (gil is not { } have)
+            return;
+
+        foreach (var option in options)
+        {
+            if (option.IsAdvice || option.GilCost <= have)
+                continue;
+
+            option.Unaffordable = true;
+            option.Feasible = false;
+            option.Requirement = $"costs more than your {have:N0} gil";
+        }
+    }
 
     /// <summary>Apply the game's favored-destination discount to an undiscounted price.</summary>
     public static uint ApplyFavoured(long baseCost) => (uint)(baseCost / 2);

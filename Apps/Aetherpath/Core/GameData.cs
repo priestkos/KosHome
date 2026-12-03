@@ -31,10 +31,19 @@ public sealed class GameData : IDisposable
     private readonly Dictionary<uint, string> regionNamesByTerritory = new();
     private readonly Dictionary<uint, HashSet<byte>> aethernetGroupsByTerritory = new();
 
+    private readonly Dictionary<uint, TelepoPoint> telepoPoints = new();
+    private readonly Dictionary<byte, TelepoRelayRow> telepoRelays = new();
+
     private readonly CancellationTokenSource cancel = new();
 
     /// <summary>Zone exits as (from territory, to territory), read from each zone's planmap.lgb. Null until loaded.</summary>
     private volatile HashSet<(uint From, uint To)>? exits;
+
+    /// <summary>Where each exit stands and where it drops you, by (from, to). Set together with <see cref="exits"/>.</summary>
+    private volatile Dictionary<(uint From, uint To), List<ExitLink>>? exitLinks;
+
+    /// <summary>Aetheryte and aethernet shard positions (planmap.lgb Aetheryte objects, keyed by Aetheryte row).</summary>
+    private volatile Dictionary<uint, Pos>? aetherytePositions;
 
     public IReadOnlyList<AetheryteInfo> AllAetherytes => this.all;
     public IReadOnlyList<ZoneInfo> AllZones => this.zones;
@@ -107,6 +116,68 @@ public sealed class GameData : IDisposable
             this.all.Select(a => (a.Id, a.TerritoryId, a.IsAetheryte, a.Invisible)),
             this.ExitBetween,
             this.AethernetGroups);
+
+    /// <summary>True when the fee sheets were read, so <see cref="TeleportBase"/> can be tried.</summary>
+    public bool HasFeeSheets => this.telepoPoints.Count > 0 && this.telepoRelays.Count > 0;
+
+    /// <summary>The game's undiscounted teleport fee between two territories (see <see cref="TeleportFee"/>).</summary>
+    public long? TeleportBase(uint fromTerritory, uint toTerritory)
+        => TeleportFee.Base(
+            fromTerritory,
+            toTerritory,
+            t => this.telepoPoints.TryGetValue(t, out var p) ? p : null,
+            r => this.telepoRelays.GetValueOrDefault(r));
+
+    /// <summary>Where an aetheryte or shard stands, once the maps are read.</summary>
+    public Pos? PositionOf(uint aetheryteId)
+        => this.aetherytePositions is { } positions && positions.TryGetValue(aetheryteId, out var p) ? p : null;
+
+    /// <summary>
+    /// Straight-line walk from a point in one zone to a goal in another (null goal = just get into the zone),
+    /// through a zone exit or the aethernet. See <see cref="TravelTime.Walk"/>.
+    /// </summary>
+    public (double? Yalms, int ExtraLoads) Walk(uint fromTerritory, Pos? start, uint toTerritory, Pos? goal)
+    {
+        var links = this.exitLinks;
+        IReadOnlyList<ExitLink> forward = links != null && links.TryGetValue((fromTerritory, toTerritory), out var f) ? f : Array.Empty<ExitLink>();
+        IReadOnlyList<ExitLink> back = links != null && links.TryGetValue((toTerritory, fromTerritory), out var b) ? b : Array.Empty<ExitLink>();
+
+        var fromGroups = this.AethernetGroups(fromTerritory);
+        var shared = this.AethernetGroups(toTerritory).Any(g => g != 0 && fromGroups.Contains(g));
+        var shards = shared
+            ? this.all
+                .Where(a => a.TerritoryId == toTerritory && a.AethernetGroup != 0 && fromGroups.Contains(a.AethernetGroup) && !a.Invisible)
+                .Select(a => this.PositionOf(a.Id))
+                .Where(p => p != null)
+                .Select(p => p!.Value)
+                .ToList()
+            : new List<Pos>();
+
+        return TravelTime.Walk(fromTerritory, start, toTerritory, goal, forward, back, shards, shared);
+    }
+
+    /// <summary>"Western Thanalan (12.3, 14.5)": a map-flag label in the game's map coordinates.</summary>
+    public string FlagLabel(uint territoryId, uint mapId, Pos position)
+    {
+        var name = this.TerritoryName(territoryId);
+        try
+        {
+            var map = mapId != 0
+                ? Plugin.DataManager.GetExcelSheet<Map>().GetRowOrDefault(mapId)
+                : Plugin.DataManager.GetExcelSheet<TerritoryType>().GetRowOrDefault(territoryId)?.Map.ValueNullable;
+            if (map is { } m)
+            {
+                var coords = Dalamud.Utility.MapUtil.WorldToMap(new System.Numerics.Vector2(position.X, position.Z), m);
+                return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{name} ({coords.X:0.0}, {coords.Y:0.0})");
+            }
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log.Debug(ex, "[Aetherpath] could not convert the flag to map coordinates.");
+        }
+
+        return name;
+    }
 
     /// <summary>Other main aetherytes from which this one is a walk or an aethernet hop away.</summary>
     public IEnumerable<uint> WalkNeighbours(uint aetheryteId)
@@ -215,7 +286,31 @@ public sealed class GameData : IDisposable
 
         this.zones.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
 
-        Plugin.Log.Debug($"[Aetherpath] indexed {this.all.Count} aetheryte rows across {this.zones.Count} zones.");
+        // 4. the teleport fee map (TerritoryTypeTelepo) and its cross-region hops (TelepoRelay).
+        //    Optional: without them prices fall back to the estimates, so a failure here stays here.
+        this.telepoPoints.Clear();
+        this.telepoRelays.Clear();
+        try
+        {
+            foreach (var row in Plugin.DataManager.GetExcelSheet<TerritoryTypeTelepo>())
+                this.telepoPoints[row.RowId] = new TelepoPoint(row.X, row.Y, row.Expansion, (byte)row.Relay.RowId);
+            foreach (var row in Plugin.DataManager.GetExcelSheet<TelepoRelay>())
+            {
+                this.telepoRelays[(byte)row.RowId] = new TelepoRelayRow
+                {
+                    Wrap = row.Unknown_70,
+                    Hops = row.Relays.Select(h => new TelepoHop(h.EnterTerritory.RowId, h.ExitTerritory.RowId, h.Cost)).ToList(),
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log.Warning(ex, "[Aetherpath] could not read the teleport fee sheets; prices stay estimates.");
+            this.telepoPoints.Clear();
+            this.telepoRelays.Clear();
+        }
+
+        Plugin.Log.Debug($"[Aetherpath] indexed {this.all.Count} aetheryte rows across {this.zones.Count} zones; fee map {this.telepoPoints.Count} territories, {this.telepoRelays.Count} regions.");
     }
 
     private ZoneInfo ZoneFor(uint territoryId)
@@ -258,6 +353,16 @@ public sealed class GameData : IDisposable
             }
 
             var found = new HashSet<(uint, uint)>();
+            var positions = new Dictionary<uint, Pos>();
+            var popsByPath = new Dictionary<string, Dictionary<uint, Pos>>(StringComparer.Ordinal);
+            var rawExits = new List<(List<uint> Rows, uint To, Pos At, uint Dest)>();
+            var pathOfTerritory = new Dictionary<uint, string>();
+            foreach (var (path, rows) in byLevel)
+            {
+                foreach (var row in rows)
+                    pathOfTerritory[row] = path;
+            }
+
             foreach (var (path, rows) in byLevel)
             {
                 token.ThrowIfCancellationRequested();
@@ -275,24 +380,58 @@ public sealed class GameData : IDisposable
                 if (lgb == null)
                     continue;
 
+                var pops = new Dictionary<uint, Pos>();
+                popsByPath[path] = pops;
                 foreach (var layer in lgb.Layers)
                 {
                     foreach (var obj in layer.InstanceObjects)
                     {
-                        if (obj.AssetType != LayerEntryType.ExitRange || obj.Object is not LayerCommon.ExitRangeInstanceObject exit || exit.TerritoryType == 0)
-                            continue;
-
-                        foreach (var from in rows)
+                        var at = new Pos(obj.Transform.Translation.X, obj.Transform.Translation.Z);
+                        switch (obj.AssetType)
                         {
-                            if (from != exit.TerritoryType)
-                                found.Add((from, exit.TerritoryType));
+                            case LayerEntryType.PopRange:
+                                pops.TryAdd(obj.InstanceId, at);
+                                break;
+                            case LayerEntryType.Aetheryte when obj.Object is LayerCommon.AetheryteInstanceObject aetheryte:
+                                positions.TryAdd(aetheryte.ParentData.BaseId, at);
+                                break;
+                            case LayerEntryType.ExitRange when obj.Object is LayerCommon.ExitRangeInstanceObject exit && exit.TerritoryType != 0:
+                                rawExits.Add((rows, exit.TerritoryType, at, exit.DestInstanceId));
+                                foreach (var from in rows)
+                                {
+                                    if (from != exit.TerritoryType)
+                                        found.Add((from, exit.TerritoryType));
+                                }
+
+                                break;
                         }
                     }
                 }
             }
 
+            // Where each exit drops you: the PopRange it names in the destination zone's map.
+            var links = new Dictionary<(uint, uint), List<ExitLink>>();
+            foreach (var (rows, to, at, dest) in rawExits)
+            {
+                Pos? arrival = pathOfTerritory.TryGetValue(to, out var destPath)
+                               && popsByPath.TryGetValue(destPath, out var destPops)
+                               && destPops.TryGetValue(dest, out var landing)
+                    ? landing
+                    : null;
+                foreach (var from in rows)
+                {
+                    if (from == to)
+                        continue;
+                    if (!links.TryGetValue((from, to), out var list))
+                        links[(from, to)] = list = new List<ExitLink>();
+                    list.Add(new ExitLink(from, to, at, arrival));
+                }
+            }
+
+            this.aetherytePositions = positions;
+            this.exitLinks = links;
             this.exits = found;
-            Plugin.Log.Debug($"[Aetherpath] read {found.Count} zone exit links from {byLevel.Count} maps.");
+            Plugin.Log.Debug($"[Aetherpath] read {found.Count} zone exit links and {positions.Count} aetheryte positions from {byLevel.Count} maps.");
         }
         catch (OperationCanceledException)
         {
@@ -300,6 +439,8 @@ public sealed class GameData : IDisposable
         catch (Exception ex)
         {
             Plugin.Log.Error(ex, "[Aetherpath] could not read zone exits; walk-ins limited to same zone and aethernet.");
+            this.aetherytePositions ??= new Dictionary<uint, Pos>();
+            this.exitLinks ??= new Dictionary<(uint, uint), List<ExitLink>>();
             this.exits = new HashSet<(uint, uint)>();
         }
     }

@@ -29,6 +29,12 @@ public sealed class MainWindow : Window, IDisposable
     private uint? selectedTerritoryId;
     private string selectedLabel = string.Empty;
 
+    /// <summary>True when the destination is the map flag (it follows the flag if you move it).</summary>
+    private bool flagSelected;
+
+    /// <summary>The flag as last read this frame.</summary>
+    private (uint TerritoryId, uint MapId, Pos Position)? flag;
+
     private string search = string.Empty;
     private bool showZones = true;
 
@@ -79,11 +85,15 @@ public sealed class MainWindow : Window, IDisposable
         model.Refresh();
 
         var slots = SlotState.Resolve(config, model);
-        var request = this.BuildRequest();
+        this.flag = LiveState.Flag();
+        var request = this.BuildRequest(config);
 
+        // The player position only matters to the "already here" row; 10-yalm steps keep the plan from
+        // being rebuilt on every frame you move.
+        var near = request.PlayerPosition is { } at ? $"{(int)(at.X / 10)},{(int)(at.Z / 10)}" : "-";
         var key = string.Create(
             CultureInfo.InvariantCulture,
-            $"{model.RefreshCount}|{Plugin.GameData.ExitsReady}|{request.CurrentTerritoryId}|{this.selectedAetheryteId}|{this.selectedTerritoryId}|{config.AetheryteTickets}|{config.AutoReadSlots}|{slots.IsLive}|{slots.FreeDestinationId}|{slots.HomePointId}|{string.Join(',', slots.Favored)}|{config.MaxRoutesShown}|{config.HideTravelAbove999}|{config.IncludeWalkInDestinations}|{config.CompactNumbers}|{config.ConsiderMultiLeg}{config.ConsiderReturn}{config.ConsiderTickets}{config.ConsiderEstates}{config.ConsiderFreeSlot}{config.ConsiderFavoredSlots}{config.ConsiderDirect}");
+            $"{model.RefreshCount}|{Plugin.GameData.ExitsReady}|{request.CurrentTerritoryId}|{this.selectedAetheryteId}|{this.selectedTerritoryId}|{this.flagSelected}|{request.FlagPosition}|{request.Gil}|{request.Tickets}|{request.TicketsFromBags}|{near}|{config.AutoReadSlots}|{slots.IsLive}|{slots.FreeDestinationId}|{slots.HomePointId}|{string.Join(',', slots.Favored)}|{config.MaxRoutesShown}|{config.HideTravelAbove999}|{config.IncludeWalkInDestinations}|{config.CompactNumbers}|{config.ConsiderMultiLeg}{config.ConsiderReturn}{config.ConsiderTickets}{config.ConsiderEstates}{config.ConsiderFreeSlot}{config.ConsiderFavoredSlots}{config.ConsiderDirect}");
 
         if (key != this.cacheKey)
         {
@@ -93,7 +103,7 @@ public sealed class MainWindow : Window, IDisposable
             this.cachedAdvice = SlotOptimizer.Analyse(model, slots, config, request);
         }
 
-        this.DrawHeader(model, slots, config);
+        this.DrawHeader(model, slots, config, request);
 
         if (!model.HasLiveData)
         {
@@ -128,18 +138,34 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TextColored(AccentSoft, "|");
             ImGui.SameLine();
             ImGui.TextColored(Muted, $"live entries: {model.Entries.Count}, exact: {model.ExactCount}, estimated: {model.EstimatedCount}, unpriced: {model.UnknownCount}, zone links: {(Plugin.GameData.ExitsReady ? Plugin.GameData.ExitLinkCount.ToString(CultureInfo.InvariantCulture) : "loading")}");
+            ImGui.TextColored(Muted, model.ExactPrices
+                ? $"fee formula: matches all {model.FormulaChecked} live prices{(model.FeeMultiplier != 100 ? $" (bonus {model.FeeMultiplier}%)" : string.Empty)}"
+                : $"fee formula: not used ({(model.FormulaChecked == 0 ? "nothing to check it against" : $"{model.FormulaMismatches} of {model.FormulaChecked} live prices differ")})");
         }
     }
 
-    private PlanRequest BuildRequest() => new()
+    private PlanRequest BuildRequest(Configuration config)
     {
-        AetheryteId = this.selectedAetheryteId,
-        TerritoryId = this.selectedTerritoryId,
-        Label = this.selectedLabel,
-        CurrentTerritoryId = Plugin.ClientState.TerritoryType,
-    };
+        var bagTickets = config.ReadTicketsFromBags ? LiveState.Tickets() : null;
+        var flagTarget = this.flagSelected ? this.flag : null;
+        if (this.flagSelected && flagTarget is { } f)
+            this.selectedLabel = $"Map flag: {Plugin.GameData.FlagLabel(f.TerritoryId, f.MapId, f.Position)}";
 
-    private void DrawHeader(CostModel model, SlotState slots, Configuration config)
+        return new PlanRequest
+        {
+            AetheryteId = this.flagSelected ? null : this.selectedAetheryteId,
+            TerritoryId = flagTarget?.TerritoryId ?? this.selectedTerritoryId,
+            FlagPosition = flagTarget?.Position,
+            Label = this.selectedLabel,
+            CurrentTerritoryId = Plugin.ClientState.TerritoryType,
+            PlayerPosition = LiveState.PlayerPosition(),
+            Gil = config.CheckGil ? LiveState.Gil() : null,
+            Tickets = bagTickets ?? config.AetheryteTickets,
+            TicketsFromBags = bagTickets != null,
+        };
+    }
+
+    private void DrawHeader(CostModel model, SlotState slots, Configuration config, PlanRequest request)
     {
         var where = Plugin.ClientState.TerritoryType != 0
             ? Plugin.GameData.TerritoryName(Plugin.ClientState.TerritoryType)
@@ -151,6 +177,15 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGui.SameLine();
         ImGui.TextColored(Muted, $"| you are in {where}");
+
+        if (request.Gil is { } gil)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Muted, $"| {FormatGil(config, gil)} gil");
+        }
+
+        ImGui.SameLine();
+        ImGui.TextColored(Muted, $"| {request.Tickets} ticket{(request.Tickets == 1 ? string.Empty : "s")}{(request.TicketsFromBags ? string.Empty : " (typed in)")}");
 
         ImGui.SameLine();
         var freeLabel = slots.FreeDestinationId is { } f && model.Get(f) is { } fe ? fe.Label : "not set";
@@ -186,6 +221,27 @@ public sealed class MainWindow : Window, IDisposable
 
     private void DrawDestinationPicker(CostModel model, Configuration config)
     {
+        if (this.flag is { } f)
+        {
+            var label = $"Map flag: {Plugin.GameData.FlagLabel(f.TerritoryId, f.MapId, f.Position)}";
+            PushText(this.flagSelected ? Gold : Accent);
+            if (ImGui.Selectable($"{label}##ap_flag", this.flagSelected))
+            {
+                this.flagSelected = true;
+                this.selectedAetheryteId = null;
+                this.selectedTerritoryId = null;
+                this.selectedLabel = label;
+            }
+
+            PopText(this.flagSelected ? Gold : Accent);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Price the trip to the flag on your map. It follows the flag if you move it.");
+        }
+        else
+        {
+            ImGui.TextColored(Muted, "No map flag set (place one on the map to price a trip to it).");
+        }
+
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##ap_search", "Search aetheryte or zone...", ref this.search, 128);
 
@@ -196,6 +252,7 @@ public sealed class MainWindow : Window, IDisposable
             this.selectedAetheryteId = null;
             this.selectedTerritoryId = null;
             this.selectedLabel = string.Empty;
+            this.flagSelected = false;
         }
 
         using var child = ImRaii.Child("ap_dest_list", new Vector2(0, 0), true);
@@ -215,7 +272,7 @@ public sealed class MainWindow : Window, IDisposable
                         continue;
 
                     var label = $"{zone.Label}##zone{zone.TerritoryId}";
-                    var selected = this.selectedTerritoryId == zone.TerritoryId;
+                    var selected = !this.flagSelected && this.selectedTerritoryId == zone.TerritoryId;
 
                     ImGui.PushStyleColor(ImGuiCol.Text, selected ? Gold : Muted);
                     if (ImGui.Selectable(label, selected))
@@ -223,6 +280,7 @@ public sealed class MainWindow : Window, IDisposable
                         this.selectedTerritoryId = zone.TerritoryId;
                         this.selectedAetheryteId = null;
                         this.selectedLabel = zone.Label;
+                        this.flagSelected = false;
                     }
 
                     ImGui.PopStyleColor();
@@ -244,7 +302,7 @@ public sealed class MainWindow : Window, IDisposable
                      .Where(e => filter.Length == 0 || e.Label.Contains(filter, StringComparison.OrdinalIgnoreCase))
                      .OrderBy(e => e.Label, StringComparer.OrdinalIgnoreCase))
         {
-            var selected = this.selectedAetheryteId == entry.AetheryteId;
+            var selected = !this.flagSelected && this.selectedAetheryteId == entry.AetheryteId;
             var tag = entry.KindTag.Length > 0 ? $"  [{entry.KindTag}]" : string.Empty;
 
             var color = selected ? Gold : entry.KindTag.Length > 0 ? Good : (Vector4?)null;
@@ -254,6 +312,7 @@ public sealed class MainWindow : Window, IDisposable
                 this.selectedAetheryteId = entry.AetheryteId;
                 this.selectedTerritoryId = null;
                 this.selectedLabel = entry.Label;
+                this.flagSelected = false;
             }
 
             PopText(color);
@@ -321,7 +380,7 @@ public sealed class MainWindow : Window, IDisposable
         {
             ImGui.TextColored(Accent, "Pick a destination on the left.");
             ImGuiHelpers.ScaledDummy(4f);
-            ImGui.TextWrapped("Aetherpath prices every way to get there: the plain teleport, your free and favored destinations, aetheryte tickets, Return, estate teleports, and teleporting to a cheaper aetheryte next door and walking in.");
+            ImGui.TextWrapped("Aetherpath prices every way to get there: the plain teleport, your free and favored destinations, aetheryte tickets, Return, estate teleports, and teleporting to a cheaper aetheryte next door and walking in. Each route also shows roughly how long it takes. Pick the map flag at the top of the list to price a trip to it.");
             ImGuiHelpers.ScaledDummy(8f);
             this.DrawSlotAdvice(advice, model, slots, config);
             return;
@@ -338,20 +397,26 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGuiHelpers.ScaledDummy(4f);
 
-        if (plan.Count == 0)
+        if (this.flagSelected && this.flag == null)
+        {
+            ImGui.TextColored(Bad, "The map flag is gone. Place a new one, or pick another destination.");
+        }
+        else if (plan.Count == 0)
         {
             ImGui.TextColored(Bad, "Nothing to price: you have no attuned aetheryte in that zone or next to it.");
         }
-        else if (ImGui.BeginTable("ap_routes", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp))
+        else if (ImGui.BeginTable("ap_routes", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp))
         {
-            ImGui.TableSetupColumn("Route", ImGuiTableColumnFlags.WidthStretch, 0.42f);
+            ImGui.TableSetupColumn("Route", ImGuiTableColumnFlags.WidthStretch, 0.40f);
             ImGui.TableSetupColumn("Gil", ImGuiTableColumnFlags.WidthFixed, 70f * ImGuiHelpers.GlobalScale);
-            ImGui.TableSetupColumn("Saves", ImGuiTableColumnFlags.WidthFixed, 80f * ImGuiHelpers.GlobalScale);
-            ImGui.TableSetupColumn("What it needs", ImGuiTableColumnFlags.WidthStretch, 0.40f);
+            ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, 80f * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("Saves", ImGuiTableColumnFlags.WidthFixed, 70f * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("What it needs", ImGuiTableColumnFlags.WidthStretch, 0.34f);
 
             ImGui.TableHeadersRow();
 
             var best = SlotLogic.CheapestNow(plan);
+            var quickest = SlotLogic.QuickestNow(plan);
 
             foreach (var option in plan)
             {
@@ -359,9 +424,10 @@ public sealed class MainWindow : Window, IDisposable
 
                 ImGui.TableSetColumnIndex(0);
                 var isBest = option.IsRouteNow && option.GilCost == best;
-                var routeColor = !option.Feasible || option.IsAdvice ? Muted : isBest ? Good : (Vector4?)null;
+                var isQuickest = option.IsRouteNow && quickest != null && option.Seconds == quickest;
+                var routeColor = option.Unaffordable ? Bad : !option.Feasible || option.IsAdvice ? Muted : isBest ? Good : (Vector4?)null;
                 PushText(routeColor);
-                ImGui.TextUnformatted(option.ModeLabel + (isBest ? "  ★ cheapest" : string.Empty));
+                ImGui.TextUnformatted(option.ModeLabel + (isBest ? "  ★ cheapest" : string.Empty) + (isQuickest ? "  » quickest" : string.Empty));
                 PopText(routeColor);
                 var showTooltip = ImGui.IsItemHovered();
 
@@ -389,7 +455,7 @@ public sealed class MainWindow : Window, IDisposable
                     ImGui.SameLine();
                     ImGui.TextColored(Muted, "~");
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Estimate, not read from the game: favored prices can be 1 gil off, and an unknown full price uses your dearest destination as a stand-in.");
+                        ImGui.SetTooltip("Estimate: Aetherpath's copy of the game's fee formula didn't match the live prices here (inside a house, for example), so favored prices can be 1 gil off and an unknown full price uses your dearest destination as a stand-in.");
                 }
 
                 if (option.IsAdvice)
@@ -402,6 +468,9 @@ public sealed class MainWindow : Window, IDisposable
                 }
 
                 ImGui.TableSetColumnIndex(2);
+                this.DrawTime(option);
+
+                ImGui.TableSetColumnIndex(3);
                 if (option.Savings > 0)
                 {
                     ImGui.TextColored(option.IsAdvice ? Muted : Good, $"-{FormatGil(config, option.Savings)}");
@@ -413,7 +482,7 @@ public sealed class MainWindow : Window, IDisposable
                     ImGui.TextColored(Muted, option.Mode == TravelMode.AlreadyHere ? "-" : "full price");
                 }
 
-                ImGui.TableSetColumnIndex(3);
+                ImGui.TableSetColumnIndex(4);
                 ImGui.TextWrapped(option.Requirement.Length > 0 ? option.Requirement : "-");
                 if (option.IsPartialLeg)
                 {
@@ -426,6 +495,41 @@ public sealed class MainWindow : Window, IDisposable
 
         ImGuiHelpers.ScaledDummy(8f);
         this.DrawSlotAdvice(advice, model, slots, config);
+    }
+
+    /// <summary>"5 s", "3 min" plus the loading screens; unknown walks say so instead of guessing.</summary>
+    private void DrawTime(TravelOption option)
+    {
+        if (!option.HasTime)
+        {
+            ImGui.TextColored(Muted, "-");
+            return;
+        }
+
+        var loads = option.LoadScreens > 0 ? $"+{option.LoadScreens} load{(option.LoadScreens == 1 ? string.Empty : "s")}" : string.Empty;
+        if (option.Seconds is { } seconds)
+        {
+            ImGui.TextUnformatted(TravelTime.Format(seconds));
+        }
+        else
+        {
+            ImGui.TextColored(Muted, option.IsPartialLeg ? $"{TravelTime.Format(option.CastSeconds)} + more" : $"{TravelTime.Format(option.CastSeconds)} + walk");
+        }
+
+        var hovered = ImGui.IsItemHovered();
+        if (loads.Length > 0)
+        {
+            ImGui.TextColored(Muted, loads);
+            hovered = hovered || ImGui.IsItemHovered();
+        }
+
+        if (hovered)
+        {
+            var walk = option.WalkYalms is { } yalms
+                ? yalms >= 1 ? $"Walk: about {yalms:N0} yalms in a straight line, at a running pace of 6 yalms a second. Mounts and flying are quicker; hills and walls make the real path longer." : "No walk after landing."
+                : option.IsPartialLeg ? "Only the first leg is timed." : "The walk could not be measured from game data (estate positions are not in it).";
+            ImGui.SetTooltip($"Cast: {option.CastSeconds} s (Teleport and Return both cast in 5 s).\n{walk}\nLoading screens are not timed: they depend on your machine.");
+        }
     }
 
     private void DrawSlotAdvice(SlotAdvice advice, CostModel model, SlotState slots, Configuration config)

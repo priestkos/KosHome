@@ -94,16 +94,24 @@ public sealed class ConfigWindow : Window, IDisposable
             Check("Teleport to the zone next door, then walk in", config.ConsiderMultiLeg, v => config.ConsiderMultiLeg = v);
 
             ImGuiHelpers.ScaledDummy(4f);
-            ImGui.TextUnformatted("Aetheryte tickets in your bags");
-            ImGui.SameLine();
-            ImGui.TextColored(Muted, "(type it in - Aetherpath does not read your inventory)");
-            var tickets = config.AetheryteTickets;
-            ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
-            if (ImGui.InputInt("##ap_tickets", ref tickets))
+            Check("Count aetheryte tickets in my bags", config.ReadTicketsFromBags, v => config.ReadTicketsFromBags = v);
+            if (config.ReadTicketsFromBags)
             {
-                config.AetheryteTickets = Math.Max(0, tickets);
-                config.Save();
+                ImGui.TextColored(Muted, "Read-only: Aetherpath counts them, it never uses one.");
             }
+            else
+            {
+                ImGui.TextUnformatted("Aetheryte tickets you carry");
+                var tickets = config.AetheryteTickets;
+                ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
+                if (ImGui.InputInt("##ap_tickets", ref tickets))
+                {
+                    config.AetheryteTickets = Math.Max(0, tickets);
+                    config.Save();
+                }
+            }
+
+            Check("Mark routes that cost more gil than I carry", config.CheckGil, v => config.CheckGil = v);
         }
 
         if (ImGui.CollapsingHeader("Display"))
@@ -125,7 +133,7 @@ public sealed class ConfigWindow : Window, IDisposable
 
         ImGuiHelpers.ScaledDummy(6f);
         ImGui.Separator();
-        ImGui.TextWrapped("Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you.");
+        ImGui.TextWrapped("Read-only by design: Aetherpath never teleports, never spends a ticket and never writes to game memory. It reads the teleport window the game already built for you, your gil and tickets, and your map flag.");
         ImGui.TextWrapped($"Config v{config.Version} · live teleport entries: {this.plugin.CostModel.Entries.Count}");
     }
 

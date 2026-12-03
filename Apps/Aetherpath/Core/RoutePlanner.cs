@@ -19,6 +19,11 @@ public sealed class RoutePlanner
         var targets = this.ResolveTargets(model, request);
         var destinationTerritory = request.TerritoryId ?? targets.FirstOrDefault()?.TerritoryId ?? 0;
 
+        // Where the trip ends: the map flag, the picked aetheryte, or (for a zone) anywhere inside it.
+        var goal = request.FlagPosition
+                   ?? (request.AetheryteId is { } picked ? Plugin.GameData.PositionOf(picked) : null);
+        var trip = new Trip(destinationTerritory, goal);
+
         // Standing in the destination zone already: no teleport needed at all.
         if (request.CurrentTerritoryId != 0 && request.CurrentTerritoryId == destinationTerritory)
         {
@@ -31,6 +36,7 @@ public sealed class RoutePlanner
                 Requirement = "no teleport needed",
             };
             here.Steps.Add($"You're already in {Plugin.GameData.TerritoryName(destinationTerritory)}: walk, mount up or take the aethernet.");
+            SetTime(here, 0, 0, trip.Walk(destinationTerritory, request.PlayerPosition));
             options.Add(here);
         }
 
@@ -38,9 +44,11 @@ public sealed class RoutePlanner
             return options;
 
         // A zone with several aetherytes would otherwise flood the list with four payment rows each:
-        // keep the payment-mode rows for the cheapest couple and price the rest as plain teleports.
-        var paymentTargets = targets
-            .OrderBy(t => t.BaseCost ?? t.LiveCost)
+        // keep the payment-mode rows for the cheapest couple (the closest couple, for a map flag) and
+        // price the rest as plain teleports.
+        var paymentTargets = (request.FlagPosition is { } flag
+                ? targets.OrderBy(t => Plugin.GameData.PositionOf(t.AetheryteId)?.DistanceTo(flag) ?? double.MaxValue)
+                : targets.OrderBy(t => t.BaseCost ?? t.LiveCost))
             .Take(2)
             .Select(t => t.AetheryteId)
             .ToHashSet();
@@ -53,6 +61,7 @@ public sealed class RoutePlanner
             // No base = the live free destination; off that slot use PriceFor's estimate, not its live 0.
             var fullPrice = baseline ?? cost;
             var isPaymentTarget = paymentTargets.Contains(target.AetheryteId);
+            var fromTarget = trip.Walk(target.TerritoryId, Plugin.GameData.PositionOf(target.AetheryteId));
 
             if (config.ConsiderDirect)
             {
@@ -73,6 +82,8 @@ public sealed class RoutePlanner
                 direct.Steps.Add($"Open Teleport and pick {target.Label}.");
                 if (target.IsFreeAetheryte)
                     direct.Steps.Add("This is your free destination, so the fee is already 0.");
+                AddWalkStep(direct, fromTarget, trip, request);
+                SetTime(direct, TravelTime.CastSeconds, 1, fromTarget);
                 options.Add(direct);
             }
 
@@ -85,19 +96,48 @@ public sealed class RoutePlanner
                 options.Add(BuildFavoredOption(target, slots, model, fullPrice, cost));
 
             if (config.ConsiderTickets && isPaymentTarget)
-                options.Add(BuildTicketOption(target, config, fullPrice));
+            {
+                var ticket = BuildTicketOption(target, request, fullPrice);
+                AddWalkStep(ticket, fromTarget, trip, request);
+                SetTime(ticket, TravelTime.CastSeconds, 1, fromTarget);
+                options.Add(ticket);
+            }
 
             if (config.ConsiderReturn && isPaymentTarget && slots.HomePointId is { } home)
-                options.AddRange(BuildReturnOptions(target, home, fullPrice));
+                options.AddRange(BuildReturnOptions(target, home, fullPrice, trip));
 
             if (config.ConsiderEstates)
-                options.AddRange(this.BuildEstateOptions(target, slots, model, unknownEstimate));
+                options.AddRange(this.BuildEstateOptions(target, slots, model, unknownEstimate, trip));
 
             if (config.ConsiderMultiLeg)
-                options.AddRange(this.BuildWalkInOptions(target, slots, model, fullPrice, unknownEstimate));
+                options.AddRange(this.BuildWalkInOptions(target, slots, model, fullPrice, cost, unknownEstimate, trip, request));
         }
 
+        SlotLogic.MarkUnaffordable(options, request.Gil);
         return SlotLogic.Rank(options, config.HideTravelAbove999, config.MaxRoutesShown);
+    }
+
+    /// <summary>Where the trip ends, and how to measure the walk there from wherever a route lands you.</summary>
+    private readonly record struct Trip(uint Territory, Pos? Goal)
+    {
+        public (double? Yalms, int ExtraLoads) Walk(uint fromTerritory, Pos? start)
+            => Plugin.GameData.Walk(fromTerritory, start, this.Territory, this.Goal);
+    }
+
+    /// <summary>Casts and loading screens of the route itself, plus the walk (and its own loading screens).</summary>
+    private static void SetTime(TravelOption option, int castSeconds, int loads, (double? Yalms, int ExtraLoads) walk)
+    {
+        option.CastSeconds = castSeconds;
+        option.LoadScreens = loads + walk.ExtraLoads;
+        option.WalkYalms = walk.Yalms;
+    }
+
+    private static void AddWalkStep(TravelOption option, (double? Yalms, int ExtraLoads) walk, Trip trip, PlanRequest request)
+    {
+        if (walk.Yalms is not { } yalms || yalms < 1)
+            return;
+        var to = request.FlagPosition != null ? "the flag" : request.Label;
+        option.Steps.Add($"Then about {yalms:N0} yalms (straight line) to {to}: ~{TravelTime.Format(TravelTime.WalkSeconds(yalms))} on foot.");
     }
 
     /// <summary>Everything the destination could mean: one aetheryte, or every aetheryte in a zone.</summary>
@@ -138,6 +178,7 @@ public sealed class RoutePlanner
             Mode = TravelMode.FreeSlot,
             GilCost = 0,
             CostIsExact = true,
+            HasTime = false,
             BaselineCost = fullPrice,
             SelectionLabel = target.Label,
             SelectionAetheryteId = target.AetheryteId,
@@ -164,13 +205,14 @@ public sealed class RoutePlanner
 
     private static TravelOption BuildFavoredOption(CostModel.Entry target, SlotState slots, CostModel model, long fullPrice, uint thisTrip)
     {
-        var projected = SlotLogic.ApplyFavoured(fullPrice);
+        var projected = target.FavoredCost is { } exactFavored ? (uint)exactFavored : SlotLogic.ApplyFavoured(fullPrice);
 
         var option = new TravelOption
         {
             Mode = TravelMode.FavoredSlot,
             GilCost = projected,
-            CostIsExact = false,
+            CostIsExact = target.FavoredCost != null,
+            HasTime = false,
             BaselineCost = fullPrice,
             SelectionLabel = target.Label,
             SelectionAetheryteId = target.AetheryteId,
@@ -180,7 +222,7 @@ public sealed class RoutePlanner
                 : "set it at that aetheryte, replacing a favored destination",
         };
 
-        option.Steps.Add($"At the {target.Name} aetheryte, register it as a favored destination. Trips there after that cost about {projected:N0} gil (half price).");
+        option.Steps.Add($"At the {target.Name} aetheryte, register it as a favored destination. Trips there after that cost {(option.CostIsExact ? string.Empty : "about ")}{projected:N0} gil (half price).");
         option.Steps.Add($"This trip still costs what getting there costs ({thisTrip:N0} gil by direct teleport).");
 
         if (slots.FreeFavoredSlots == 0)
@@ -198,9 +240,9 @@ public sealed class RoutePlanner
         return option;
     }
 
-    private static TravelOption BuildTicketOption(CostModel.Entry target, Configuration config, long fullPrice)
+    private static TravelOption BuildTicketOption(CostModel.Entry target, PlanRequest request, long fullPrice)
     {
-        var hasTickets = config.AetheryteTickets > 0;
+        var hasTickets = request.Tickets > 0;
 
         var option = new TravelOption
         {
@@ -212,21 +254,26 @@ public sealed class RoutePlanner
             SelectionAetheryteId = target.AetheryteId,
             Feasible = hasTickets,
             ConsumesTicket = true,
-            Requirement = hasTickets ? $"uses 1 of your {config.AetheryteTickets} ticket(s)" : "no tickets entered",
+            Requirement = hasTickets
+                ? $"uses 1 of your {request.Tickets} ticket(s)"
+                : request.TicketsFromBags ? "no aetheryte tickets in your bags" : "no tickets entered",
         };
 
-        option.Steps.Add($"Teleport to {target.Label} and use an aetheryte ticket instead of gil when the game offers it.");
-        option.Note = hasTickets
-            ? "The ticket count is the number you typed into Aetherpath's settings."
-            : "Type how many aetheryte tickets you carry into Aetherpath's settings to see this option.";
+        option.Steps.Add($"Teleport to {target.Label} and pay with an aetheryte ticket instead of gil (the Teleport window's settings cog decides when the game uses one).");
+        option.Note = request.TicketsFromBags
+            ? "Ticket count read from your bags."
+            : hasTickets
+                ? "The ticket count is the number you typed into Aetherpath's settings."
+                : "Type how many aetheryte tickets you carry into Aetherpath's settings, or let it count them in your bags.";
 
         return option;
     }
 
-    private static IEnumerable<TravelOption> BuildReturnOptions(CostModel.Entry target, uint homeId, long fullPrice)
+    private static IEnumerable<TravelOption> BuildReturnOptions(CostModel.Entry target, uint homeId, long fullPrice, Trip trip)
     {
         var home = Plugin.GameData.Get(homeId);
         var homeLabel = home?.Name ?? $"aetheryte {homeId}";
+        var fromHome = home != null ? trip.Walk(home.TerritoryId, Plugin.GameData.PositionOf(homeId)) : (null, 0);
 
         if (homeId == target.AetheryteId)
         {
@@ -242,6 +289,7 @@ public sealed class RoutePlanner
             };
             same.Steps.Add($"Return to {homeLabel}: no gil.");
             same.Note = "Return has a 15 minute recast and ignores distance.";
+            SetTime(same, TravelTime.CastSeconds, 1, fromHome);
             yield return same;
             yield break;
         }
@@ -264,6 +312,7 @@ public sealed class RoutePlanner
             walk.Note = sameZone
                 ? "Your home point is in the same zone: no gil, just the recast and the walk."
                 : "Your home point is one zone exit (or one aethernet hop) away: no gil, just the recast and the walk.";
+            SetTime(walk, TravelTime.CastSeconds, 1, fromHome);
             yield return walk;
             yield break;
         }
@@ -282,10 +331,11 @@ public sealed class RoutePlanner
         };
         partial.Steps.Add($"Return to {homeLabel} for free, then teleport onward to {target.Label}.");
         partial.Note = "Only the first leg is priced: teleport fees depend on where you are standing, so Aetherpath re-prices the rest once you land.";
+        SetTime(partial, TravelTime.CastSeconds, 1, (null, 0));
         yield return partial;
     }
 
-    private IEnumerable<TravelOption> BuildEstateOptions(CostModel.Entry target, SlotState slots, CostModel model, uint unknownEstimate)
+    private IEnumerable<TravelOption> BuildEstateOptions(CostModel.Entry target, SlotState slots, CostModel model, uint unknownEstimate, Trip trip)
     {
         var candidates = model.Entries
             .Where(e => e.IsEstate && !e.IsFreeAetheryte && e.AetheryteId != target.AetheryteId)
@@ -306,12 +356,13 @@ public sealed class RoutePlanner
                 Requirement = estate.IsApartment ? "apartment teleport, then a walk" : "estate teleport, then a walk",
             };
             option.Steps.Add($"Teleport to {estate.Label}, then walk to {target.Label}.");
-            option.Note = "Estate teleports are discounted (half for your own house, a quarter for a free company house, per the wikis); the price shown is the game's own.";
+            option.Note = "Estate teleports are discounted (half for your own house, a quarter for a free company house, per the wikis); the price shown is the game's own. Where the house stands is not in the data Aetherpath reads, so the walk is not timed.";
+            SetTime(option, TravelTime.CastSeconds, 1, trip.Walk(estate.TerritoryId, null));
             yield return option;
         }
     }
 
-    private IEnumerable<TravelOption> BuildWalkInOptions(CostModel.Entry target, SlotState slots, CostModel model, long fullPrice, uint unknownEstimate)
+    private IEnumerable<TravelOption> BuildWalkInOptions(CostModel.Entry target, SlotState slots, CostModel model, long fullPrice, uint directCost, uint unknownEstimate, Trip trip, PlanRequest request)
     {
         foreach (var neighbourId in Plugin.GameData.WalkNeighbours(target.AetheryteId))
         {
@@ -319,8 +370,9 @@ public sealed class RoutePlanner
             if (neighbour == null || neighbour.IsEstate)
                 continue;
 
+            // Only worth listing when it beats teleporting straight there (free / favored included).
             var (cost, exact, _) = PriceFor(neighbour, slots, unknownEstimate);
-            if (cost >= fullPrice)
+            if (cost >= directCost)
                 continue;
 
             var sameZone = neighbour.TerritoryId == target.TerritoryId;
@@ -334,10 +386,13 @@ public sealed class RoutePlanner
                 SelectionAetheryteId = neighbour.AetheryteId,
                 Requirement = sameZone ? "then walk across the zone" : "then walk into the next zone",
             };
-            option.Steps.Add($"Teleport to {neighbour.Label} ({cost:N0} gil), then walk or take the aethernet to {target.Label}.");
+            option.Steps.Add($"Teleport to {neighbour.Label} ({cost:N0} gil), then walk or take the aethernet to {(request.FlagPosition != null ? "the flag" : target.Label)}.");
+            var walk = trip.Walk(neighbour.TerritoryId, Plugin.GameData.PositionOf(neighbour.AetheryteId));
+            AddWalkStep(option, walk, trip, request);
             option.Note = sameZone
                 ? "Same zone: the walk costs no gil, only time."
-                : "Next zone over (a zone exit or the aethernet links them): the walk costs no gil, only time - a few minutes on foot.";
+                : "Next zone over (a zone exit or the aethernet links them): the walk costs no gil, only time.";
+            SetTime(option, TravelTime.CastSeconds, 1, walk);
             yield return option;
         }
     }
@@ -351,7 +406,8 @@ public sealed class RoutePlanner
             slots.IsFree(entry.AetheryteId),
             slots.IsFavored(entry.AetheryteId),
             entry.BaseIsExact,
-            unknownEstimate);
+            unknownEstimate,
+            entry.FavoredCost);
 }
 
 /// <summary>What one destination is worth as your free or a favored destination.</summary>
@@ -363,8 +419,11 @@ public sealed class SlotCandidate
     public bool IsFree { get; init; }
     public bool IsFavored { get; init; }
 
+    /// <summary>Exact favored price when the fee formula checked out; otherwise half the full price.</summary>
+    public long FavoredCost { get; init; }
+
     public long FreeSaving => this.BaseCost;
-    public long FavoredSaving => this.BaseCost - SlotLogic.ApplyFavoured(this.BaseCost);
+    public long FavoredSaving => this.BaseCost - this.FavoredCost;
 }
 
 /// <summary>Where your free and favored destinations save the most, for one destination.</summary>
@@ -389,6 +448,7 @@ public static class SlotOptimizer
                 AetheryteId = e.AetheryteId,
                 Label = e.Label,
                 BaseCost = e.BaseCost!.Value,
+                FavoredCost = e.FavoredCost ?? SlotLogic.ApplyFavoured(e.BaseCost!.Value),
                 IsFree = slots.IsFree(e.AetheryteId),
                 IsFavored = slots.IsFavored(e.AetheryteId),
             })
@@ -426,7 +486,8 @@ public static class SlotOptimizer
             }
 
             var baseCost = target.BaseCost.Value;
-            var favoredCost = SlotLogic.ApplyFavoured(baseCost);
+            var favoredCost = target.FavoredCost ?? SlotLogic.ApplyFavoured(baseCost);
+            var about = target.FavoredCost != null ? string.Empty : "about ";
 
             if (slots.IsFree(target.AetheryteId))
             {
@@ -449,8 +510,8 @@ public static class SlotOptimizer
             else
             {
                 advice.Lines.Add(slots.FreeFavoredSlots > 0
-                    ? $"As a favored destination, {target.Label} would cost about {favoredCost:N0} gil a trip (saves {baseCost - favoredCost:N0}); you have {slots.FreeFavoredSlots} favored left."
-                    : $"As a favored destination, {target.Label} would cost about {favoredCost:N0} gil a trip (saves {baseCost - favoredCost:N0}), but all your favored destinations are in use.");
+                    ? $"As a favored destination, {target.Label} would cost {about}{favoredCost:N0} gil a trip (saves {baseCost - favoredCost:N0}); you have {slots.FreeFavoredSlots} favored left."
+                    : $"As a favored destination, {target.Label} would cost {about}{favoredCost:N0} gil a trip (saves {baseCost - favoredCost:N0}), but all your favored destinations are in use.");
             }
 
             var betterFree = advice.BestFreeHolders.FirstOrDefault();

@@ -329,5 +329,186 @@ void Ok(string message) => Console.WriteLine($"ok: {message}");
     }
 }
 
+// ---- TeleportFee: reproduces the 34 fees the official forum listed from Costa del Sol -------
+// Sheet rows below were read from the installed client (game 2026.11.25) with Lumina: TerritoryTypeTelepo
+// (X, Y, Expansion, Relay) and TelepoRelay rows 0-1. Fees: forum.square-enix.com/ffxiv/threads/443522 (Endwalker).
+{
+    var points = new Dictionary<uint, TelepoPoint>
+    {
+        [137] = new(10392, 8516, 200, 0), [129] = new(9924, 8856, 200, 0), [134] = new(9974, 8632, 200, 0),
+        [135] = new(10214, 8914, 200, 0), [138] = new(9824, 8384, 200, 0), [139] = new(10160, 8278, 200, 0),
+        [180] = new(10294, 8126, 200, 0), [250] = new(9476, 8798, 200, 0), [132] = new(12212, 7646, 200, 0),
+        [148] = new(12252, 7936, 200, 0), [152] = new(12628, 7794, 200, 0), [153] = new(12056, 8234, 200, 0),
+        [154] = new(11814, 7702, 200, 0), [130] = new(11540, 9608, 200, 0), [628] = new(17734, 7326, 400, 0),
+        [613] = new(17234, 6878, 400, 0), [614] = new(16430, 6918, 400, 0), [622] = new(16108, 6172, 400, 0),
+        [759] = new(16316, 7248, 400, 0), [819] = new(1411, 783, 500, 1), [820] = new(670, 999, 500, 1),
+        [813] = new(1248, 879, 500, 1), [814] = new(806, 896, 500, 1), [815] = new(1341, 1211, 500, 1),
+        [156] = new(11376, 8388, 200, 0),
+    };
+    var relays = new Dictionary<byte, TelepoRelayRow>
+    {
+        [0] = new() { Wrap = 9250, Hops = new TelepoHop[] { new(0, 0, 0), new(156, 819, 100), new(958, 959, 300), new(156, 961, 200), new(956, 960, 300), new(957, 1077, 100), new(958, 1162, 400), new(1189, 1192, 100), new(1189, 1265, 100) } },
+        [1] = new() { Wrap = 100000, Hops = new TelepoHop[] { new(819, 156, 100), new(0, 0, 0), new(819, 959, 1740), new(819, 961, 100), new(819, 960, 1622), new(819, 1077, 1029), new(819, 1162, 1840), new(819, 1192, 1310), new(819, 1265, 1310) } },
+    };
+    TelepoPoint? Pt(uint t) => points.TryGetValue(t, out var p) ? p : null;
+    TelepoRelayRow? Rl(byte r) => relays.GetValueOrDefault(r);
+
+    // (territory, forum fee): Limsa, Summerford, Moraby, Costa/Wineport, Swiftperch/Aleport, Bronze Lake, Overlook,
+    // Wolves' Den, Gridania, Bentbranch, Hawthorne, Quarrymill/Tranquil, Fallgourd, Ul'dah, Kugane, Ruby Sea,
+    // Yanxia, Azim Steppe, Doman Enclave, Crystarium, Eulmore, Lakeland, Kholusia, Amh Araeng.
+    var forum = new (uint T, long Fee)[]
+    {
+        (129, 215), (134, 186), (135, 187), (137, 100), (138, 216), (139, 166), (180, 180), (250, 291), (132, 503),
+        (148, 489), (152, 569), (153, 437), (154, 427), (130, 416), (628, 1442), (613, 1394), (614, 1299), (622, 1291),
+        (759, 1276), (819, 498), (820, 744), (813, 558), (814, 694), (815, 636),
+    };
+    var wrong = forum.Where(f => TeleportFee.Base(137, f.T, Pt, Rl) != f.Fee)
+        .Select(f => $"T{f.T}: {TeleportFee.Base(137, f.T, Pt, Rl)} vs {f.Fee}").ToList();
+    if (wrong.Count > 0)
+        Fail($"TeleportFee.Base differs from the forum fees: {string.Join(", ", wrong)}");
+    else
+        Ok($"TeleportFee.Base matches all {forum.Length} distinct forum destinations (34 aetherytes) from Costa del Sol, relay route to Norvrandt included");
+
+    // Above 1,000 the rest is halved: Limsa -> Kugane leg is 2,009 before, 1,504 after.
+    if (TeleportFee.Base(129, 628, Pt, Rl) != 1504)
+        Fail($"1,000+ halving: Limsa -> Kugane = {TeleportFee.Base(129, 628, Pt, Rl)}, want 1504");
+    else
+        Ok("TeleportFee.Base halves everything above 1,000 (Limsa -> Kugane 2,009 -> 1,504)");
+
+    // Missing territory: null base, and the client then charges a flat 999 with no favored discount.
+    var missing = TeleportFee.Base(137, 99999, Pt, Rl);
+    if (missing != null || TeleportFee.Charge(missing, 2, 100) != 999 || TeleportFee.Charge(missing, 1, 50) != 499)
+        Fail($"missing territory: base={missing} favored={TeleportFee.Charge(missing, 2, 100)}");
+    else
+        Ok("A territory missing from the fee map costs a flat 999, favored or not (x bonus)");
+
+    // Charge floors at each step: favored halves first, then the bonus percentage.
+    if (TeleportFee.Charge(1442, 2, 100) != 721 || TeleportFee.Charge(1443, 2, 100) != 721 || TeleportFee.Charge(215, 1, 70) != 150 || TeleportFee.Charge(215, 2, 70) != 74)
+        Fail($"Charge rounding: {TeleportFee.Charge(1442, 2, 100)} {TeleportFee.Charge(1443, 2, 100)} {TeleportFee.Charge(215, 1, 70)} {TeleportFee.Charge(215, 2, 70)}");
+    else
+        Ok("Charge: favored /2 then bonus %, floored at each step (1,443 favored = 721; 215 at 70% = 150, favored 74)");
+}
+
+// ---- TeleportFee.Leg: the fee map wraps round past Wrap -------------------------
+{
+    var a = new TelepoPoint(1000, 5000, 200, 0);
+    var b = new TelepoPoint(19000, 5000, 200, 0);
+    var wrapped = TeleportFee.Leg(a, b, 9250);     // dx 18,000 -> 18,500 - 18,000 = 500
+    var straight = TeleportFee.Leg(a, b, 100000);  // dx 18,000
+    if (wrapped != (500 + 500) / 5 || straight != (18000 + 500) / 5)
+        Fail($"Leg wrap: wrapped={wrapped} straight={straight}");
+    else
+        Ok("TeleportFee.Leg wraps X past the relay's Wrap (500 yalm-units the short way round)");
+}
+
+// ---- FittingMultipliers: pins the bonus %, and refuses to guess ------------------
+{
+    var bases = new long?[] { 215, 503, 1442, 186, 100 };
+    var plain100 = bases.Select(b => (b, (uint)TeleportFee.Charge(b, 1, 100), 1)).ToList();
+    var plain70 = bases.Select(b => (b, (uint)TeleportFee.Charge(b, 1, 70), 1))
+        .Append(((long?)1442, (uint)TeleportFee.Charge(1442, 2, 70), 2)).ToList();
+    var off = plain100.Select((p, i) => i == 2 ? (p.b, p.Item2 + 1, 1) : p).ToList();
+
+    var f100 = TeleportFee.FittingMultipliers(plain100);
+    var f70 = TeleportFee.FittingMultipliers(plain70);
+    var fOff = TeleportFee.FittingMultipliers(off);
+    var fNone = TeleportFee.FittingMultipliers(new List<(long?, uint, int)>());
+    if (f100.FirstOrDefault() != 100 || !f70.Contains(70) || f70.Contains(100) || fOff.Count != 0 || fNone.Count != 0)
+        Fail($"FittingMultipliers: 100->[{string.Join(',', f100)}] 70->[{string.Join(',', f70)}] off->[{string.Join(',', fOff)}] none->[{string.Join(',', fNone)}]");
+    else
+        Ok("FittingMultipliers finds 100 first, finds 70% from live prices, and returns nothing when one price is 1 gil off or there is nothing to check");
+}
+
+// ---- PriceFor: exact favored price when the formula checked out ------------------
+{
+    var (cost, exact, baseline) = SlotLogic.PriceFor(
+        liveCost: 1442, baseCost: 1443, isLive: false, isFree: false, isFavored: true,
+        baseIsExact: true, unknownEstimate: 2000, exactFavoredCost: 721);
+    var (estCost, estExact, _) = SlotLogic.PriceFor(
+        liveCost: 1442, baseCost: 1443, isLive: false, isFree: false, isFavored: true,
+        baseIsExact: false, unknownEstimate: 2000);
+    if (cost != 721 || !exact || baseline != 1443 || estExact || estCost != 721)
+        Fail($"PriceFor exact favored: {cost}/{exact}/{baseline}, estimate {estCost}/{estExact}");
+    else
+        Ok("PriceFor uses the formula's favored price as exact, and keeps the halved estimate inexact without it");
+}
+
+// ---- TravelTime.Walk: same zone, exits, reverse-only exits, aethernet, unknown ----------
+{
+    var none = Array.Empty<ExitLink>();
+    var noShards = Array.Empty<Pos>();
+    var start = new Pos(0, 0);
+
+    var sameZone = TravelTime.Walk(1, start, 1, new Pos(30, 40), none, none, noShards, false);
+    var sameZoneNoGoal = TravelTime.Walk(1, start, 1, null, none, none, noShards, false);
+
+    // Two exits from 1 to 2: the nearer one (100) lands far from the goal; the farther (150) lands next to it.
+    var forward = new[]
+    {
+        new ExitLink(1, 2, new Pos(100, 0), new Pos(0, 500)),
+        new ExitLink(1, 2, new Pos(150, 0), new Pos(0, 10)),
+    };
+    var viaExit = TravelTime.Walk(1, start, 2, new Pos(0, 0), forward, none, noShards, false);
+    var intoZone = TravelTime.Walk(1, start, 2, null, forward, none, noShards, false);
+
+    // Only a 2 -> 1 exit listed: stand where it drops you in 1, arrive where it stands in 2.
+    var back = new[] { new ExitLink(2, 1, new Pos(0, 20), new Pos(60, 80)) };
+    var reverse = TravelTime.Walk(1, start, 2, new Pos(0, 0), none, back, noShards, false);
+
+    var aethernet = TravelTime.Walk(1, start, 2, new Pos(0, 0), none, none, new[] { new Pos(3, 4), new Pos(30, 40) }, true);
+    var unknown = TravelTime.Walk(1, start, 2, new Pos(0, 0), none, none, noShards, false);
+    var noStart = TravelTime.Walk(1, null, 2, null, forward, none, noShards, false);
+
+    var problems = new List<string>();
+    if (sameZone != (50, 0)) problems.Add($"same zone {sameZone}");
+    if (sameZoneNoGoal != (0, 0)) problems.Add($"same zone no goal {sameZoneNoGoal}");
+    if (viaExit.Yalms is not { } v || Math.Abs(v - 160) > 0.01 || viaExit.ExtraLoads != 1) problems.Add($"via exit {viaExit}");
+    if (intoZone.Yalms is not { } z || Math.Abs(z - 100) > 0.01) problems.Add($"into zone {intoZone}");
+    if (reverse.Yalms is not { } r || Math.Abs(r - 120) > 0.01) problems.Add($"reverse {reverse}");
+    if (aethernet.Yalms is not { } ae || Math.Abs(ae - 5) > 0.01 || aethernet.ExtraLoads != 1) problems.Add($"aethernet {aethernet}");
+    if (unknown.Yalms != null || noStart.Yalms != null) problems.Add($"unknown {unknown} / {noStart}");
+    if (problems.Count > 0)
+        Fail($"TravelTime.Walk: {string.Join("; ", problems)}");
+    else
+        Ok("TravelTime.Walk: straight line in a zone, best exit by total walk (not nearest exit), reverse-only exits, aethernet shard, unknown stays null");
+
+    if (TravelTime.WalkSeconds(600) != 100 || TravelTime.Format(45) != "45 s" || TravelTime.Format(100) != "2 min" || TravelTime.Format(3900) != "1 h 05 min")
+        Fail($"TravelTime: {TravelTime.WalkSeconds(600)} {TravelTime.Format(45)} {TravelTime.Format(100)} {TravelTime.Format(3900)}");
+    else
+        Ok("TravelTime: 600 yalms = 100 s at 6 yalms/s; 45 s, 2 min, 1 h 05 min");
+}
+
+// ---- Affordability and the quickest mark -----------------------------------------
+{
+    TravelOption Row(TravelMode mode, uint gil, double? yalms = 0, bool advice = false, bool ticket = false)
+        => new() { Mode = mode, GilCost = gil, CastSeconds = 5, WalkYalms = yalms, IsAdvice = advice, HasTime = !advice, ConsumesTicket = ticket, SelectionAetheryteId = gil };
+
+    var dear = Row(TravelMode.Direct, 900, 0);
+    var cheap = Row(TravelMode.WalkIn, 300, 1200);
+    var ticket = Row(TravelMode.Ticket, 0, 0, ticket: true);
+    var advice = Row(TravelMode.FavoredSlot, 450, advice: true);
+    var unknownWalk = Row(TravelMode.EstateTeleport, 200, null);
+    var rows = new List<TravelOption> { dear, cheap, ticket, advice, unknownWalk };
+
+    SlotLogic.MarkUnaffordable(rows, 500);
+    var ranked = SlotLogic.Rank(rows, hideAbove999: false, maxShown: 10);
+    var quickest = SlotLogic.QuickestNow(ranked);
+
+    var problems = new List<string>();
+    if (!dear.Unaffordable || dear.Feasible || !dear.Requirement.Contains("500")) problems.Add("900 gil row not marked with 500 gil");
+    if (cheap.Unaffordable || ticket.Unaffordable || advice.Unaffordable) problems.Add("affordable / ticket / advice row marked");
+    if (ranked.Last() != dear) problems.Add("unaffordable row not ranked last");
+    if (quickest != 5) problems.Add($"quickest {quickest} (want the 5 s ticket, not the unaffordable 5 s direct)");
+
+    var untouched = Row(TravelMode.Direct, 900);
+    SlotLogic.MarkUnaffordable(new[] { untouched }, null);
+    if (untouched.Unaffordable || !untouched.Feasible) problems.Add("unknown gil marked a row");
+
+    if (problems.Count > 0)
+        Fail($"affordability: {string.Join("; ", problems)}");
+    else
+        Ok("MarkUnaffordable: rows above your gil drop to the bottom; tickets, advice and unknown gil untouched; quickest skips them");
+}
+
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
 return failures == 0 ? 0 : 1;

@@ -20,7 +20,8 @@ using MainWindow = KosHome.Apps.Aetherpath.Windows.MainWindow;
 
 /// <summary>
 /// Aetherpath - teleport cost analyst. Read-only by design: this plugin never teleports,
-/// never consumes a ticket and never writes to game memory.
+/// never consumes a ticket and never writes to game memory. It reads the teleport list, your gil
+/// and ticket count, the map flag and your position.
 /// </summary>
 public sealed class Plugin : IKosApp
 {
@@ -32,6 +33,8 @@ public sealed class Plugin : IKosApp
     [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
     [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
     [PluginService] internal static IAetheryteList AetheryteList { get; private set; } = null!;
+    [PluginService] internal static IGameInventory GameInventory { get; private set; } = null!;
+    [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     internal Configuration Configuration { get; }
