@@ -8,7 +8,7 @@ public enum ShowFilter
 {
     All = 0,
     OpenNow = 1,
-    Tonight = 2,
+    Next12Hours = 2,
     Favourites = 3,
 }
 
@@ -22,20 +22,16 @@ public enum ListSort
 /// <summary>Filtering and sorting for the ledger list and the board. Dalamud-free.</summary>
 public static class ListView
 {
-    /// <summary>"Tonight" runs to 06:00 on the board clock: tomorrow's 06:00, or today's when it is still before it.</summary>
-    public const int TonightEndsHour = 6;
+    /// <summary>"Next 12 hours": open now, or opening within this many hours of now. A rolling window rather than a
+    /// cut-off on the board clock, so venues in another region's evening are not hidden (the user's choice).</summary>
+    public const int WindowHours = 12;
 
-    public static DateTimeOffset TonightEnd(DateTimeOffset now, TimeZoneInfo boardZone)
-    {
-        var local = TimeZoneInfo.ConvertTime(now, boardZone);
-        var end = ZoneBook.AtLocal(local.Date.AddHours(TonightEndsHour), boardZone);
-        return end > now ? end : ZoneBook.AtLocal(local.Date.AddDays(1).AddHours(TonightEndsHour), boardZone);
-    }
+    public static DateTimeOffset WindowEnd(DateTimeOffset now) => now.AddHours(WindowHours);
 
     public static List<VenueRow> Apply(IReadOnlyList<VenueRow> rows, ShowFilter show, string? tag, string? text,
         ListSort sort, DateTimeOffset now, TimeZoneInfo boardZone)
     {
-        var tonightEnd = TonightEnd(now, boardZone);
+        var windowEnd = WindowEnd(now);
         var needle = text?.Trim() ?? string.Empty;
 
         var kept = new List<VenueRow>();
@@ -45,7 +41,7 @@ public static class ListView
             var keep = show switch
             {
                 ShowFilter.OpenNow => row.IsOpen,
-                ShowFilter.Tonight => row.IsOpen || row.Status is { State: VenueState.Closed, Session: { } next } && next.Opens < tonightEnd,
+                ShowFilter.Next12Hours => row.IsOpen || row.Status is { State: VenueState.Closed, Session: { } next } && next.Opens <= windowEnd,
                 ShowFilter.Favourites => venue.Favourite,
                 _ => true,
             };

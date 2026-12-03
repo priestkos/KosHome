@@ -70,7 +70,7 @@ public sealed class MainWindow : Window, IDisposable
     private string importText = string.Empty;
     private ImportPreview? importPreview;
 
-    private static readonly string[] ShowNames = { "All venues", "Open now", "Tonight", "Favourites" };
+    private static readonly string[] ShowNames = { "All venues", "Open now", "Next 12 hours", "Favourites" };
     private static readonly string[] SortNames = { "Ledger order", "Name", "Opens next" };
     private static readonly string[] KindNames = { "House", "Apartment", "FC room" };
     private static readonly string[] ChannelNames = { "Toast", "Chat echo", "Toast + chat echo" };
@@ -274,7 +274,7 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.SetNextItemWidth(half);
         if (ImGui.Combo("##show", ref showIndex, ShowNames)) show = (ShowFilter)showIndex;
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Tonight: open now, or opening before 06:00 on the board clock. Favourites: venues marked Favourite.");
+            ImGui.SetTooltip("Next 12 hours: open now, or opening within 12 hours. Favourites: venues marked Favourite.");
 
         if (withSort)
         {

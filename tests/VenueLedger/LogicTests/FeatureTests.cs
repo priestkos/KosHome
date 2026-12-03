@@ -214,7 +214,7 @@ internal static partial class Program
 
         Eq(Names(ShowFilter.All), "Charlie,Bravo,Alpha", "all, ledger order");
         Eq(Names(ShowFilter.OpenNow), "Alpha", "open now");
-        Eq(Names(ShowFilter.Tonight, sort: ListSort.Name), "Alpha,Bravo", "tonight: open now or opening before 06:00");
+        Eq(Names(ShowFilter.Next12Hours, sort: ListSort.Name), "Alpha,Bravo", "next 12 hours: open now or opening within 12 hours");
         Eq(Names(ShowFilter.Favourites), "Charlie", "favourites");
         Eq(Names(ShowFilter.All, "CLUB", sort: ListSort.Name), "Alpha,Charlie", "tag filter, any case");
         Eq(Names(ShowFilter.All, text: "bath"), "Charlie", "text filter also reads tags");
@@ -222,8 +222,17 @@ internal static partial class Program
         Eq(Names(ShowFilter.All, sort: ListSort.OpensNext), "Alpha,Bravo,Charlie", "sort: open first, then next opening");
         Eq(Names(ShowFilter.Favourites, "café"), string.Empty, "filters combine (AND)");
 
-        Eq(ListView.TonightEnd(now, Tokyo), Jst(2026, 10, 28, 6, 0), "tonight ends at 06:00 the next morning");
-        Eq(ListView.TonightEnd(Jst(2026, 10, 28, 3, 0), Tokyo), Jst(2026, 10, 28, 6, 0), "after midnight: 06:00 the same morning");
+        Eq(ListView.WindowEnd(now), now.AddHours(12), "the window ends 12 hours from now, whatever the board clock");
+
+        // The user's choice (2026-12-04): a fixed 06:00 cut-off on the board clock hid US evenings for someone in IST.
+        // 20:12 JST now: 08:00 next morning is 11h48 away (in), 09:00 is 12h48 away (out), 06:00 has no say.
+        var morning = FavJst("Delta", "08:00", favourite: false);
+        morning.CloseTime = "12:00"; // FavJst closes at 02:00, which would make it open at 20:12
+        var late = FavJst("Echo", "09:00", favourite: false);
+        late.CloseTime = "13:00";
+        var near = Board.Build(new List<Venue> { morning, late }, "Asia/Tokyo", now, true);
+        Eq(string.Join(",", ListView.Apply(near.Rows, ShowFilter.Next12Hours, null, null, ListSort.Name, now, Tokyo).Select(r => r.Venue.Name)),
+            "Delta", "next 12 hours: 08:00 tomorrow (11h48) is in, 09:00 (12h48) is out");
         Eq(string.Join(",", ListView.AllTags(venues)), "bathhouse,café,club", "tag list for the picker");
     }
 
