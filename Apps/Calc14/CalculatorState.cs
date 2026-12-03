@@ -10,12 +10,21 @@ public sealed class CalculatorState
     /// <summary>Pending binary operation kinds.</summary>
     public enum Op { None, Add, Sub, Mul, Div }
 
+    /// <summary>Most digits a typed entry may hold: any 15 significant decimal digits survive a round trip through a
+    /// double unchanged (DBL_DIG), 16 or more do not always.</summary>
+    public const int MaxDigits = 15;
+
+    /// <summary>2^53: every integer up to this size is held exactly by a double, so it is shown with all its digits.</summary>
+    private const double MaxExactInteger = 9007199254740992.0;
+
     private string entry = "0";
+    private double? entryValue;       // full-precision value of a result/percent/history entry; null = parse the typed text
     private Op pendingOp = Op.None;
     private double accumulator;
-    private bool freshEntry = true;   // next digit starts a new entry
+    private bool freshEntry = true;   // next digit starts a new entry; false once the entry holds an operand for SetOp
     private bool percentResult;       // entry is a % result: typing replaces it, but it still counts as an operand for SetOp
 
+    /// <summary>The entry as displayed. A result is shown rounded; its full value is kept separately.</summary>
     public string Entry => entry;
     public bool HasPending => pendingOp != Op.None;
     public double Accumulator => accumulator;
@@ -25,12 +34,32 @@ public sealed class CalculatorState
     public static string FormatResult(double d)
     {
         if (double.IsNaN(d) || double.IsInfinity(d)) return "Error";
-        return Math.Abs(d) >= 1e15 || (Math.Abs(d) < 1e-10 && d != 0)
+        var abs = Math.Abs(d);
+        if (abs <= MaxExactInteger && d == Math.Floor(d))
+            return ((long)d).ToString(CultureInfo.InvariantCulture); // every digit, no exponent
+        return abs >= 1e15 || (abs < 1e-10 && d != 0)
             ? d.ToString("G9", CultureInfo.InvariantCulture)
             : d.ToString("0.############", CultureInfo.InvariantCulture);
     }
 
     private static bool IsErrorValue(double d) => double.IsNaN(d) || double.IsInfinity(d);
+
+    /// <summary>The entry's numeric value: the kept full-precision value of a result, else the typed text.</summary>
+    private bool TryGetEntryValue(out double v)
+    {
+        if (entryValue is { } kept)
+        {
+            v = kept;
+            return true;
+        }
+        return double.TryParse(entry, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+    }
+
+    private void SetResultEntry(double v)
+    {
+        entryValue = v;
+        entry = FormatResult(v);
+    }
 
     /// <summary>
     /// Loads a display/history value as the current entry without keystroke replay.
@@ -42,11 +71,17 @@ public sealed class CalculatorState
             return false;
         if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
             return false;
-        if (IsErrorValue(v))
+        return TrySetEntry(v);
+    }
+
+    /// <summary>Loads a value (e.g. a history result) as the current entry, keeping its full precision.</summary>
+    public bool TrySetEntry(double value)
+    {
+        if (IsErrorValue(value))
             return false;
 
         ClearAll();
-        entry = FormatResult(v);
+        SetResultEntry(value);
         freshEntry = true;
         return true;
     }
@@ -59,6 +94,7 @@ public sealed class CalculatorState
         if (freshEntry || percentResult || entry == "0" && !entry.Contains('.'))
         {
             entry = c == '.' ? "0." : c.ToString();
+            entryValue = null;
             freshEntry = false;
             percentResult = false;
             return;
@@ -70,21 +106,39 @@ public sealed class CalculatorState
             return;
         }
 
-        if (entry.Length < 17) entry += c;
+        if (CountDigits(entry) < MaxDigits) entry += c;
+    }
+
+    private static int CountDigits(string s)
+    {
+        var n = 0;
+        foreach (var ch in s)
+            if (ch is >= '0' and <= '9') n++;
+        return n;
     }
 
     public void Clear() // CE — clear current entry only
     {
         entry = "0";
+        entryValue = null;
         freshEntry = true;
+        percentResult = false;
     }
 
     public void ClearAll() // AC — full reset
     {
         entry = "0";
+        entryValue = null;
         accumulator = 0;
         pendingOp = Op.None;
         freshEntry = true;
+        percentResult = false;
+    }
+
+    private void SetError()
+    {
+        ClearAll();
+        entry = "Error";
     }
 
     public void Backspace()
@@ -97,22 +151,23 @@ public sealed class CalculatorState
     /// <summary>Percent: "x%" as an operand = x/100; but right after +/-, it is x% of the accumulator.</summary>
     public void Percent()
     {
-        if (!double.TryParse(entry, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
-        var result = pendingOp is Op.Add or Op.Sub && !freshEntry ? accumulator * v / 100.0 : v / 100.0;
+        if (!TryGetEntryValue(out var v)) return;
+        // After + or −, x% is x% of the accumulator, also when no new digits were typed ("200 + %" is 200% of 200).
+        var result = pendingOp is Op.Add or Op.Sub ? accumulator * v / 100.0 : v / 100.0;
         if (IsErrorValue(result))
         {
-            ClearAll();
-            entry = "Error";
+            SetError();
             return;
         }
-        entry = FormatResult(result);
+        SetResultEntry(result);
         percentResult = true;
+        freshEntry = false; // the % result is the operand the next operator or '=' uses
     }
 
     /// <summary>Sets the pending operation and folds the previous one in (immediate execution).</summary>
     public string SetOp(Op op)
     {
-        if (!double.TryParse(entry, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+        if (!TryGetEntryValue(out var v))
             return entry;
 
         if (pendingOp != Op.None && !freshEntry)
@@ -122,20 +177,20 @@ public sealed class CalculatorState
 
         if (IsErrorValue(accumulator))
         {
-            ClearAll();
-            entry = "Error";
+            SetError();
             return entry;
         }
 
         pendingOp = op;
         freshEntry = true;
+        percentResult = false;
         return FormatResult(accumulator);
     }
 
     /// <summary>Equals: applies pending operation and returns the display string, or null on error.</summary>
     public string? Equals_()
     {
-        if (!double.TryParse(entry, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+        if (!TryGetEntryValue(out var v))
             return null;
 
         double result;
@@ -146,17 +201,20 @@ public sealed class CalculatorState
 
         if (IsErrorValue(result))
         {
-            ClearAll();
-            entry = "Error";
+            SetError();
             return null;
         }
 
-        entry = FormatResult(result);
+        SetResultEntry(result);
         accumulator = 0;
         pendingOp = Op.None;
         freshEntry = true;
+        percentResult = false;
         return entry;
     }
+
+    /// <summary>The entry's value at full precision (NaN after an error); history stores this, not the display text.</summary>
+    public double EntryValue => TryGetEntryValue(out var v) ? v : double.NaN;
 
     public static double Apply(Op op, double a, double b) => op switch
     {

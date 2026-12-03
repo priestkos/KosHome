@@ -11,6 +11,7 @@ public sealed class Calc14Plugin : IKosApp
     [PluginService] private static IDalamudPluginInterface PluginInterface { get; set; } = null!;
     [PluginService] private static ICommandManager CommandManager { get; set; } = null!;
     [PluginService] private static IPluginLog Log { get; set; } = null!;
+    [PluginService] private static IChatGui ChatGui { get; set; } = null!;
 
     private const string CommandName = "/calc";
     private readonly WindowSystem windowSystem;
@@ -52,17 +53,16 @@ public sealed class Calc14Plugin : IKosApp
         args = args.Trim();
         if (args.Length > 0)
         {
-            var result = CalculatorState.Evaluate(args);
-            if (result is not null)
+            // Printed to the player's own chat log only (IChatGui.Print never sends to a channel).
+            if (CalcCommand.TryRun(args, out var line, out var value))
             {
-                // Invariant formatting so history clicks parse via TrySetEntry.
-                var formatted = CalculatorState.FormatResult(result.Value);
-                Log.Info($"{args} = {formatted}");
-                calculatorWindow.AddHistory($"{args} = {formatted}");
-                return;
+                calculatorWindow.AddHistory(args, value);
+                ChatGui.Print($"[Calc14] {line}");
             }
-
-            Log.Error($"Could not evaluate: {args}");
+            else
+            {
+                ChatGui.PrintError($"[Calc14] {line}");
+            }
             return;
         }
 

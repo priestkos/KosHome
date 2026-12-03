@@ -8,6 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\Apps\Calc14\CalculatorState.cs" Link="CalculatorState.cs" />
+    <Compile Include="..\..\Apps\Calc14\CalculatorHistory.cs" Link="CalculatorHistory.cs" />
+    <Compile Include="..\..\Apps\Calc14\CalcCommand.cs" Link="CalcCommand.cs" />
+    <Compile Include="..\..\Apps\Calc14\CalculatorLayout.cs" Link="CalculatorLayout.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
