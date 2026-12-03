@@ -9,6 +9,10 @@ namespace KosHome.Apps.OceanFishing.Core;
 /// Rules (Teamcraft's ocean-fishing points guide, also the ffxiv-ocean-fishing notes): a current lasts 2:00; a stop
 /// passed with no current makes the next one 3:00 (this does not stack); a current always ends with 0:30 left at the
 /// stop, and the part cut off is added to the next current, up to 3:00.
+///
+/// The clock only knows what it has watched. After a reset (app switched on, reload, a transient null read) a current
+/// already running at the first reading has an unknown start, so it gets no countdown; and the first stop is trusted
+/// as "no current here" only when it was seen from the voyage start (stop 1, no current running).
 /// </summary>
 public sealed class SpectralClock
 {
@@ -18,7 +22,9 @@ public sealed class SpectralClock
 
     private int zone = -1;
     private bool hadCurrentThisZone;
+    private bool zoneSeenWhole;
     private bool active;
+    private bool unknownStart;
     private float startTimeLeft;
     private float duration;
 
@@ -32,7 +38,9 @@ public sealed class SpectralClock
     {
         zone = -1;
         hadCurrentThisZone = false;
+        zoneSeenWhole = false;
         active = false;
+        unknownStart = false;
         NextLength = Normal;
         Remaining = null;
     }
@@ -45,13 +53,27 @@ public sealed class SpectralClock
 
         if (zoneIndex != zone)
         {
-            // Leaving a stop where no current happened makes the next one long. The very first stop has no "previous".
-            if (zone >= 0 && !hadCurrentThisZone)
+            // Leaving a stop where no current happened makes the next one long. The very first stop has no "previous",
+            // and a stop watched only part-way may have had a current before we looked.
+            var first = zone < 0;
+            if (!first && zoneSeenWhole && !hadCurrentThisZone)
                 NextLength = Max;
+            // A later stop is watched from its start; the first one only when it is stop 1 with no current running.
+            zoneSeenWhole = !first || (zoneIndex == 0 && !spectralActive);
             zone = zoneIndex;
             hadCurrentThisZone = false;
             active = false;
+            unknownStart = false;
             Remaining = null;
+
+            if (first && spectralActive)
+            {
+                // Already running at the first reading: start unknown, so no countdown and no carry-over guess.
+                active = true;
+                unknownStart = true;
+                hadCurrentThisZone = true;
+                return;
+            }
         }
 
         if (spectralActive && !active)
@@ -67,11 +89,12 @@ public sealed class SpectralClock
         else if (!spectralActive && active)
         {
             active = false;
+            unknownStart = false;
             Remaining = null;
             return;
         }
 
-        if (active)
+        if (active && !unknownStart)
             Remaining = Math.Max(0f, duration - (startTimeLeft - timeLeft));
     }
 }

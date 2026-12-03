@@ -105,7 +105,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Spacing();
         Section("Departure alarm");
-        changed |= Checkbox("Alarm", c.AlarmEnabled, v => c.AlarmEnabled = v, "Rings once per departure, before it leaves.");
+        changed |= Checkbox("Alarm", c.AlarmEnabled, v => c.AlarmEnabled = v, "Rings once per departure, before boarding opens (boarding stays open 15 minutes).");
         changed |= SliderInt("Minutes before", c.AlarmLeadMinutes, 1, 30, v => c.AlarmLeadMinutes = v);
         changed |= FilterCombo("Indigo", c.AlarmIndigo, v => c.AlarmIndigo = v);
         changed |= FilterCombo("Ruby", c.AlarmRuby, v => c.AlarmRuby = v);

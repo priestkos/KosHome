@@ -158,7 +158,14 @@ internal static class Program
         Check(!Schedule.BoardingOpen(dep + 15 * 60_000), "boarding closed at +15:00");
         Equal(schedule.Boardable(dep + 15 * 60_000).DepartureMs, dep + Schedule.VoyageMs, "at +15:00 the card moves to the next voyage");
         Equal(schedule.Boardable(dep - 1).DepartureMs, dep, "a millisecond before departure, that departure is next");
-        Check(rows.All(r => DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ms").GetInt64()) is { Minute: 0, Second: 0 } u && u.Hour % 2 == 0), "every departure is on an even UTC hour");
+        Check(rows.All(r => DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ms").GetInt64()) is { Minute: 0, Second: 0 } u && u.Hour % 2 == 0), "fixture: every route.py departure is on an even UTC hour");
+        var odd = now + 37 * 60_000 + 12_345; // not on any boundary
+        var appDepartures = schedule.Upcoming(odd, 300).Select(v => v.DepartureMs)
+            .Concat(Enumerable.Range(0, 300).Select(i => schedule.Next(odd + i * 1_234_567L).DepartureMs))
+            .Concat(Enumerable.Range(-150, 300).Select(i => schedule.At(Schedule.VoyageNumber(now) + i).DepartureMs))
+            .ToList();
+        Check(appDepartures.All(ms => DateTimeOffset.FromUnixTimeMilliseconds(ms) is { Minute: 0, Second: 0, Millisecond: 0 } u && u.Hour % 2 == 0),
+            $"every app departure (Upcoming / Next / At, {appDepartures.Count}) is on an even UTC hour");
 
         Equal(Schedule.VoyageNumber(-1), -1L, "voyage number floors before 1970");
         Equal(schedule.At(-1).DepartureMs, -Schedule.VoyageMs, "a negative voyage number still finds its route row");
@@ -288,6 +295,13 @@ internal static class Program
         Equal(pickedRings, pickedExpected, $"a picked route rings for its departures only ({pickedExpected} of 144)");
         Equal(wrongShip, 0, "no ring for a ship or route that was filtered out");
         Check(worthExpected is > 0 and < 144 && pickedExpected is > 0 and < 144, "the filters actually filter (neither none nor all)");
+
+        // OF-1: the even hour opens boarding; the ship sails when boarding closes 15 minutes later (the card's wording).
+        var line = AlarmText.Line("Indigo", "Bloodbrine Sea", dep - 5 * 60_000, schedule.At(Schedule.VoyageNumber(dep)), TimeZoneInfo.Utc);
+        Equal(line, "Indigo route: Bloodbrine Sea, boarding opens in 5 min (10:00, closes 10:15).", "alarm text: boarding opens at the even hour and closes 15 min later");
+        Check(!line.Contains("leave"), "alarm text does not call the boarding time a departure");
+        Equal(AlarmText.Line("Ruby", "x", dep - 1, schedule.At(Schedule.VoyageNumber(dep)), TimeZoneInfo.Utc),
+            "Ruby route: x, boarding opens in 1 min (10:00, closes 10:15).", "alarm text never says 0 min");
     }
 
     private static void WorthSection(OceanData data)
@@ -387,6 +401,7 @@ internal static class Program
         Equal(c.Remaining, 0f, "at 0:30 left the current is out of time");
 
         var d = new SpectralClock();
+        d.Observe(0, false, 101);
         d.Observe(0, true, 100);
         Equal(d.Remaining, 70f, "a current with 1:40 left at the stop runs 1:10");
         Equal(d.NextLength, 170f, "the 50 s cut off carries over (2:00 + 0:50)");
@@ -397,6 +412,35 @@ internal static class Program
         Equal(d.Remaining, 170f, "a NaN reading is ignored");
         d.Reset();
         Equal(d.NextLength, 120f, "reset for a new voyage");
+
+        // OF-2: a current already running at the first reading (app switched on, reload, transient null read) has an
+        // unknown start, so it gets no countdown; a stop seen only part-way does not predict a 3:00 current.
+        var e = new SpectralClock();
+        e.Observe(1, true, 300); // the current really began at 360
+        Equal(e.Remaining, (float?)null, "a current seen mid-way is not given a fresh 2:00");
+        e.Observe(1, true, 280);
+        Equal(e.Remaining, (float?)null, "...nor a countdown on the next reading");
+        e.Observe(1, false, 240);
+        Equal(e.Remaining, (float?)null, "it ends: no timer");
+        e.Observe(2, false, 420);
+        Equal(e.NextLength, 120f, "the stop had a current: the next one is 2:00, not 3:00");
+        e.Observe(2, true, 400);
+        Equal(e.Remaining, 120f, "the next current, seen from its start, counts down normally");
+
+        var f = new SpectralClock();
+        f.Observe(1, false, 200); // switched on mid-stop: a current may already have come and gone
+        f.Observe(2, false, 420);
+        Equal(f.NextLength, 120f, "a stop seen only part-way does not predict a 3:00 current");
+        f.Observe(3, false, 420);
+        Equal(f.NextLength, 180f, "a stop seen whole with no current still predicts 3:00");
+
+        var g = new SpectralClock();
+        g.Observe(0, false, 420);
+        g.Observe(1, false, 420);
+        Equal(g.NextLength, 180f, "voyage start: stop 1 seen from the start with no current predicts 3:00");
+        g.Reset();
+        g.Observe(1, true, 200);
+        Equal(g.Remaining, (float?)null, "after a reset a running current has no countdown");
     }
 
     private static void StopChoiceSection()
