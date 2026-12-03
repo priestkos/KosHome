@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 
 namespace KosHome.Apps.Calc14;
@@ -23,6 +22,9 @@ public sealed class CalculatorState
     private double accumulator;
     private bool freshEntry = true;   // next digit starts a new entry; false once the entry holds an operand for SetOp
     private bool percentResult;       // entry is a % result: typing replaces it, but it still counts as an operand for SetOp
+    private Op lastOp = Op.None;      // the operation and right operand the last '=' applied, for a repeated '='
+    private double lastOperand;
+    private bool repeatReady;         // the entry is still that '=' result (or its negation): another '=' repeats
 
     /// <summary>The entry as displayed. A result is shown rounded; its full value is kept separately.</summary>
     public string Entry => entry;
@@ -90,6 +92,7 @@ public sealed class CalculatorState
     {
         if (c != '.' && (c < '0' || c > '9'))
             return;
+        repeatReady = false;
 
         if (freshEntry || percentResult || entry == "0" && !entry.Contains('.'))
         {
@@ -123,6 +126,7 @@ public sealed class CalculatorState
         entryValue = null;
         freshEntry = true;
         percentResult = false;
+        repeatReady = false;
     }
 
     public void ClearAll() // AC — full reset
@@ -133,6 +137,9 @@ public sealed class CalculatorState
         pendingOp = Op.None;
         freshEntry = true;
         percentResult = false;
+        lastOp = Op.None;
+        lastOperand = 0;
+        repeatReady = false;
     }
 
     private void SetError()
@@ -145,13 +152,14 @@ public sealed class CalculatorState
     {
         if (freshEntry || percentResult) return;
         entry = entry.Length <= 1 ? "0" : entry[..^1];
-        if (entry is "" or "-") entry = "0";
+        if (entry is "" or "-" or "-0") entry = "0";
     }
 
     /// <summary>Percent: "x%" as an operand = x/100; but right after +/-, it is x% of the accumulator.</summary>
     public void Percent()
     {
         if (!TryGetEntryValue(out var v)) return;
+        repeatReady = false;
         // After + or −, x% is x% of the accumulator, also when no new digits were typed ("200 + %" is 200% of 200).
         var result = pendingOp is Op.Add or Op.Sub ? accumulator * v / 100.0 : v / 100.0;
         if (IsErrorValue(result))
@@ -184,10 +192,12 @@ public sealed class CalculatorState
         pendingOp = op;
         freshEntry = true;
         percentResult = false;
+        repeatReady = false;
         return FormatResult(accumulator);
     }
 
-    /// <summary>Equals: applies pending operation and returns the display string, or null on error.</summary>
+    /// <summary>Equals: applies the pending operation and returns the display string, or null on error. Pressed again
+    /// straight after, it repeats the last operation with the same right operand: 5 + = = gives 10, then 15.</summary>
     public string? Equals_()
     {
         if (!TryGetEntryValue(out var v))
@@ -195,9 +205,19 @@ public sealed class CalculatorState
 
         double result;
         if (pendingOp != Op.None)
+        {
             result = Apply(pendingOp, accumulator, v);
+            lastOp = pendingOp;
+            lastOperand = v;
+        }
+        else if (repeatReady && lastOp != Op.None)
+        {
+            result = Apply(lastOp, v, lastOperand);
+        }
         else
+        {
             result = v;
+        }
 
         if (IsErrorValue(result))
         {
@@ -210,8 +230,56 @@ public sealed class CalculatorState
         pendingOp = Op.None;
         freshEntry = true;
         percentResult = false;
+        repeatReady = lastOp != Op.None;
         return entry;
     }
+
+    /// <summary>The calculation the next '=' will do, for its history line ("1,500 + 1,500", grouped for display),
+    /// or null when '=' would only repeat the number shown.</summary>
+    public string? DescribeEquals()
+    {
+        if (pendingOp != Op.None)
+            return $"{CalcFormat.GroupThousands(FormatResult(accumulator))} {OpSymbol(pendingOp)} {CalcFormat.GroupThousands(entry)}";
+        if (repeatReady && lastOp != Op.None)
+            return $"{CalcFormat.GroupThousands(entry)} {OpSymbol(lastOp)} {CalcFormat.GroupThousands(FormatResult(lastOperand))}";
+        return null;
+    }
+
+    /// <summary>The ± key: changes the sign of the number shown. While typing it flips the typed text (typing goes on
+    /// after it); on a result, a % result or a loaded value it negates the kept value; straight after an operator it
+    /// makes the negated number the right operand (5 + ± = gives 0). Zero and Error are left alone.</summary>
+    public void Negate()
+    {
+        if (entry == "Error") return;
+
+        if (!freshEntry && entryValue is null)
+        {
+            if (entry == "0") return;
+            entry = entry.StartsWith('-') ? entry[1..] : "-" + entry;
+            return;
+        }
+
+        if (!TryGetEntryValue(out var v) || v == 0) return;
+        SetResultEntry(-v);
+        if (freshEntry && pendingOp != Op.None)
+        {
+            percentResult = true; // an operand now, but typing still replaces it
+            freshEntry = false;
+        }
+    }
+
+    /// <summary>The number shown as plain text for the clipboard (no thousands separators), or null on Error.</summary>
+    public string? CopyText => TryGetEntryValue(out var v) && !IsErrorValue(v) ? FormatResult(v) : null;
+
+    /// <summary>The sign shown for an operation in the window and its history lines.</summary>
+    public static string OpSymbol(Op op) => op switch
+    {
+        Op.Add => "+",
+        Op.Sub => "\u2212",
+        Op.Mul => "\u00d7",
+        Op.Div => "\u00f7",
+        _ => "",
+    };
 
     /// <summary>The entry's value at full precision (NaN after an error); history stores this, not the display text.</summary>
     public double EntryValue => TryGetEntryValue(out var v) ? v : double.NaN;
@@ -226,87 +294,12 @@ public sealed class CalculatorState
     };
 
     // ---------- expression evaluation (for /calc <expr>) ----------
-    private sealed record Tok(double Num, char Sym, int Prec, bool Left)
-    {
-        public Tok(char sym, int prec, bool left) : this(0, sym, prec, left) { }
-    }
 
-    private static bool TryTokenize(string s, out List<Tok> tokens)
-    {
-        tokens = new List<Tok>();
-        int i = 0;
-        while (i < s.Length)
-        {
-            var c = s[i];
-            if (char.IsWhiteSpace(c)) { i++; continue; }
-            if (char.IsDigit(c) || c == '.')
-            {
-                int j = i;
-                while (j < s.Length && (char.IsDigit(s[j]) || s[j] == '.')) j++;
-                if (!double.TryParse(s[i..j], NumberStyles.Float, CultureInfo.InvariantCulture, out var n)) return false;
-                tokens.Add(new Tok(n, ' ', 0, true));
-                i = j;
-                continue;
-            }
-            var prec = c switch { '*' or 'x' or '/' => 2, '+' or '-' => 1, _ => 0 };
-            if (prec == 0) return false;
-            tokens.Add(new Tok(c, prec, true));
-            i++;
-        }
-        return tokens.Count > 0;
-    }
-
-    /// <summary>Shunting-yard evaluation of a plain + - * / expression. Null on parse error, divide by zero or a non-finite result.</summary>
+    /// <summary>Evaluates a typed expression (see <see cref="CalcExpression"/> for what is accepted). Null on any error;
+    /// <see cref="CalcExpression.Evaluate"/> gives the reason.</summary>
     public static double? Evaluate(string expression)
     {
-        if (!TryTokenize(expression, out var tokens)) return null;
-
-        var output = new Queue<Tok>();
-        var ops = new Stack<Tok>();
-        var expectOperand = true;
-
-        foreach (var t in tokens)
-        {
-            if (t.Num != 0 || t.Sym == ' ')
-            {
-                output.Enqueue(t);
-                expectOperand = false;
-                continue;
-            }
-            if (expectOperand) // unary minus
-            {
-                if (t.Sym == '-') { output.Enqueue(new Tok(-1, ' ', 0, true)); ops.Push(new Tok('*', 2, true)); continue; }
-                if (t.Sym != '+') return null;
-                continue;
-            }
-            while (ops.Count > 0 && (ops.Peek().Prec > t.Prec || (ops.Peek().Prec == t.Prec && t.Left)))
-                output.Enqueue(ops.Pop());
-            ops.Push(t);
-            expectOperand = true;
-        }
-        if (expectOperand) return null;
-
-        while (ops.Count > 0) output.Enqueue(ops.Pop());
-
-        var st = new Stack<double>();
-        foreach (var t in output)
-        {
-            if (t.Num != 0 || t.Sym == ' ') { st.Push(t.Num); continue; }
-            if (st.Count < 2) return null;
-            var b = st.Pop();
-            var a = st.Pop();
-            if (t.Sym == '/' && b == 0) return null;
-            st.Push(Apply(t.Sym switch
-            {
-                '+' => Op.Add,
-                '-' => Op.Sub,
-                '*' or 'x' => Op.Mul,
-                _ => Op.Div,
-            }, a, b));
-        }
-
-        if (st.Count != 1) return null;
-        var result = st.Pop();
-        return double.IsFinite(result) ? result : null;
+        var r = CalcExpression.Evaluate(expression);
+        return r.Ok ? r.Value : null;
     }
 }

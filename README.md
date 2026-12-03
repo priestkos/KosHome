@@ -37,7 +37,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | App | What it does |
 |---|---|
 | Aetherpath | Prices and times every way to get where you're going (an aetheryte, a zone or your map flag), and where your free and favored destinations save the most gil. |
-| Calc14 | A fast, pretty calculator. |
+| Calc14 | A fast, pretty calculator. Results show thousands separators; ± and Copy sit by the number; pressing `=` again repeats the last step (`5 + = =` gives 15); the history (last 100) and its panel switch are kept between sessions. |
 | Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | DataCompressor | Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
@@ -185,7 +185,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/aetherpath`, `/ap` | Aetherpath; `cfg`, `config` or `settings` opens its settings |
 | `/csync` | Character Sync settings |
 | `/dcomp` | DataCompressor; `settings`, `probe` (read-only report: Penumbra, mod folder, backups, AetherPress) |
-| `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies) prints `expression = result` (or why it could not be evaluated) in your own chat log, never to a channel, and adds it to its history |
+| `/calc [expression]` | Calc14; with an expression (`+ - * /`, `x` also multiplies, brackets, gil suffixes `k`/`m`/`b` as in `1.5m`, thousands commas as in `1,000,000`, full-width IME input and `× ÷ −`) prints `expression = result` (or why it could not be evaluated) in your own chat log, never to a channel, and adds it to its history. `%` is a percentage: `500k*5%` is 25,000, and `200+10%` adds 10% of 200 (220). A comma is never a decimal point: `1,5` is refused |
 | `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]`, `probe` (print the game's GATE state, local only) |
 | `/gatetest [GATE name]` | Fire a test GATE alert |

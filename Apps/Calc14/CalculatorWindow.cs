@@ -25,17 +25,37 @@ public sealed class CalculatorWindow : Window, IDisposable
 
     private readonly CalculatorState calc = new();
     private readonly CalculatorHistory history = new();
+    private readonly Calc14Config config;
+    private readonly Action save;
     private string display = "0";
     private string subDisplay = string.Empty;
-    private bool showHistory = true;
+    private string shownDisplay = "0";        // display grouped in thousands; rebuilt only when display changes
+    private string groupedFrom = "0";
+    private bool showHistory;
 
     // The host draws Draw() inside its own child window, so this window's Flags/Size are never applied: none are set.
-    public CalculatorWindow() : base("Calculator##Calc14")
+    /// <param name="config">Loaded and normalised settings; the window keeps its history list in step with them.</param>
+    /// <param name="save">Writes <paramref name="config"/> to disk.</param>
+    public CalculatorWindow(Calc14Config config, Action save) : base("Calculator##Calc14")
     {
+        this.config = config;
+        this.save = save;
+        history.Load(config.History);
+        showHistory = config.ShowHistory;
     }
 
     /// <summary>Adds a finished calculation; <paramref name="value"/> is kept at full precision for re-use.</summary>
-    public void AddHistory(string expression, double value) => history.Add(expression, value);
+    public void AddHistory(string expression, double value)
+    {
+        history.Add(expression, value);
+        SaveHistory();
+    }
+
+    private void SaveHistory()
+    {
+        config.History = history.ToEntries();
+        save();
+    }
 
     private void ApplyOp(CalculatorState.Op op, char symbol)
     {
@@ -49,15 +69,13 @@ public sealed class CalculatorWindow : Window, IDisposable
         }
 
         if (calc.HasPending || shown != before)
-            subDisplay = $"{shown} {symbol}";
+            subDisplay = $"{CalcFormat.GroupThousands(shown)} {symbol}";
         display = shown;
     }
 
     private void Equals()
     {
-        var expr = calc.HasPending
-            ? $"{CalculatorState.FormatResult(calc.Accumulator)} {OpName(calc.CurrentOp)} {calc.Entry}"
-            : calc.Entry;
+        var expr = calc.DescribeEquals(); // null when '=' only shows the same number again: no history line
         var result = calc.Equals_();
         if (result is null)
         {
@@ -65,19 +83,14 @@ public sealed class CalculatorWindow : Window, IDisposable
             subDisplay = string.Empty;
             return;
         }
-        if (expr != result) history.Add(expr, calc.EntryValue);
+        if (expr is not null)
+        {
+            history.Add(expr, calc.EntryValue);
+            SaveHistory();
+        }
         subDisplay = string.Empty;
         display = result;
     }
-
-    private static string OpName(CalculatorState.Op op) => op switch
-    {
-        CalculatorState.Op.Add => "+",
-        CalculatorState.Op.Sub => "\u2212",
-        CalculatorState.Op.Mul => "\u00d7",
-        CalculatorState.Op.Div => "\u00f7",
-        _ => "",
-    };
 
     private void Press(in Key key)
     {
@@ -122,13 +135,34 @@ public sealed class CalculatorWindow : Window, IDisposable
         else
             ImGui.Dummy(new Vector2(0, ImGui.GetTextLineHeight()));
 
-        // right-aligned result, auto-shrink font if too long
-        var scale = display.Length > 14 ? 0.8f : display.Length > 9 ? 1.2f : 1.6f;
-        ImGui.SetWindowFontScale(scale);
+        if (!ReferenceEquals(groupedFrom, display))
+        {
+            groupedFrom = display;
+            shownDisplay = CalcFormat.GroupThousands(display);
+        }
+
+        // ± and Copy on the left of the number: both act on the number shown
+        var left = ImGui.GetCursorPosX();
         var w = ImGui.GetContentRegionAvail().X;
-        var tw = ImGui.CalcTextSize(display).X;
-        ImGui.SetCursorPosX(MathF.Max(0, w - tw));
-        ImGui.TextUnformatted(display);
+        if (ImGui.SmallButton("\u00b1##negate"))
+        {
+            calc.Negate();
+            display = calc.Entry;
+        }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Change the sign of the number shown.");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Copy##copy") && calc.CopyText is { } copy)
+            ImGui.SetClipboardText(copy);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Copy the number shown, without commas, to the clipboard.");
+        ImGui.SameLine();
+        var afterButtons = ImGui.GetCursorPosX();
+
+        // right-aligned result, auto-shrink font if too long
+        var scale = shownDisplay.Length > 14 ? 0.8f : shownDisplay.Length > 9 ? 1.2f : 1.6f;
+        ImGui.SetWindowFontScale(scale);
+        var tw = ImGui.CalcTextSize(shownDisplay).X;
+        ImGui.SetCursorPosX(MathF.Max(afterButtons, left + w - tw));
+        ImGui.TextUnformatted(shownDisplay);
         ImGui.SetWindowFontScale(1f);
 
         ImGui.Spacing();
@@ -145,7 +179,12 @@ public sealed class CalculatorWindow : Window, IDisposable
 
         // ---- history ----
         ImGui.Spacing();
-        ImGui.Checkbox("History", ref showHistory);
+        if (ImGui.Checkbox("History", ref showHistory))
+        {
+            config.ShowHistory = showHistory;
+            save();
+        }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Show past calculations; they are kept between sessions (last 100).");
 
         if (showHistory)
         {
@@ -169,7 +208,10 @@ public sealed class CalculatorWindow : Window, IDisposable
             }
 
             if (ImGui.Button("Clear History"))
+            {
                 history.Clear();
+                SaveHistory();
+            }
         }
     }
 

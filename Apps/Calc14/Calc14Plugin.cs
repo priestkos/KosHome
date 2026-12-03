@@ -14,12 +14,16 @@ public sealed class Calc14Plugin : IKosApp
     [PluginService] private static IChatGui ChatGui { get; set; } = null!;
 
     private const string CommandName = "/calc";
+    private const string ConfigId = "Calc14";
+    private readonly Calc14Config config;
     private readonly WindowSystem windowSystem;
     private readonly CalculatorWindow calculatorWindow;
 
     public Calc14Plugin()
     {
-        calculatorWindow = new CalculatorWindow();
+        config = AppConfig.Load<Calc14Config>(PluginInterface, ConfigId);
+        config.Normalize();
+        calculatorWindow = new CalculatorWindow(config, SaveConfig);
         windowSystem = new WindowSystem("Calc14");
         windowSystem.AddWindow(calculatorWindow);
 
@@ -37,6 +41,19 @@ public sealed class Calc14Plugin : IKosApp
         CommandManager.RemoveHandler(CommandName);
         calculatorWindow.Dispose();
         windowSystem.RemoveAllWindows();
+    }
+
+    /// <summary>Saves after each history change or History tick. A failed write is logged, never thrown into Draw.</summary>
+    private void SaveConfig()
+    {
+        try
+        {
+            AppConfig.Save(PluginInterface, ConfigId, config);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Calc14: could not save settings");
+        }
     }
 
     public void ToggleMain() => calculatorWindow.Toggle();
