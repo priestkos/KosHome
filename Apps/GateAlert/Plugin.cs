@@ -31,6 +31,7 @@ public sealed class GateAlertPlugin : IKosApp
         IClientState clientState,
         IFramework framework,
         IToastGui toastGui,
+        IDataManager dataManager,
         IPluginLog log)
     {
         this.pluginInterface = pluginInterface;
@@ -40,7 +41,8 @@ public sealed class GateAlertPlugin : IKosApp
         this.configuration = AppConfig.Load<Configuration>(pluginInterface, "GateAlert");
         this.configuration.Sanitize();
         this.announcer = new GateAnnouncer(chatGui, toastGui, log);
-        this.watcher = new GateWatcher(chatGui, clientState, framework, log, this.configuration, this.announcer);
+        var lexicon = GateLexiconLoader.Load(dataManager, log);
+        this.watcher = new GateWatcher(chatGui, clientState, framework, log, this.configuration, this.announcer, lexicon);
         this.configWindow = new ConfigWindow(this.configuration, this.watcher, this.SaveConfiguration);
 
         this.windowSystem.AddWindow(this.configWindow);

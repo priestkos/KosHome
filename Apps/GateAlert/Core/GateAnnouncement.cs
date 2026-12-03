@@ -10,19 +10,85 @@ public sealed record GateAnnouncement(string GateName, string Location, string S
 {
     /// <summary>How the alert reads when no location was announced.</summary>
     public string DisplayLocation => string.IsNullOrWhiteSpace(Location) ? "the Gold Saucer" : Location;
+
+    /// <summary>
+    /// For the attendant's generic start line, which names no GATE: the GATEs the schedule can run in that slot.
+    /// Empty for a named announcement.
+    /// </summary>
+    public IReadOnlyList<string> Candidates { get; init; } = [];
+
+    public bool IsGeneric => this.Candidates.Count > 0;
+
+    /// <summary>The alert's chat text after the "GATE ALERT" headline.</summary>
+    public string ChatBody => this.IsGeneric
+        ? $"A GATE started: one of {string.Join(" / ", this.Candidates)}"
+        : $"\u201c{this.GateName}\u201d is up \u2014 {this.DisplayLocation}";
+
+    /// <summary>The same, for the toast and the window preview.</summary>
+    public string PlainBody => this.IsGeneric
+        ? this.ChatBody
+        : $"{this.GateName} \u2014 {this.DisplayLocation}";
+
+    /// <summary>The generic start: no GATE named, the slot's candidates instead.</summary>
+    public static GateAnnouncement Generic(IReadOnlyList<string> candidates, string sender, string rawMessage) =>
+        new("a GATE", string.Empty, sender, rawMessage) { Candidates = candidates };
+}
+
+/// <summary>What an attendant line means.</summary>
+public enum GateYellKind
+{
+    /// <summary>Not a GATE line (or not from the attendant).</summary>
+    None,
+
+    /// <summary>A start line naming the GATE (NpcYell 2450, or a quoted custom name on an announcement line).</summary>
+    NamedStart,
+
+    /// <summary>The start line that names no GATE (NpcYell 2485).</summary>
+    GenericStart,
+
+    /// <summary>Entries closed or the GATE ended (NpcYell 6891, 2451, 2452).</summary>
+    End,
+}
+
+/// <summary>Text helpers shared by the parser, the matcher and the lexicon.</summary>
+public static class GateText
+{
+    private static readonly Regex Whitespace = new(@"\s+", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// One line, single spaces: newlines (the yell's line breaks), no-break and ideographic spaces fold to a space,
+    /// soft hyphens disappear, the typographic apostrophe becomes '.
+    /// </summary>
+    public static string Normalize(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return string.Empty;
+
+        var text = message.Replace("\u00ad", string.Empty).Replace('\u00a0', ' ').Replace('\u3000', ' ').Replace('\u2019', '\'');
+        return Whitespace.Replace(text, " ").Trim();
+    }
+
+    /// <summary>Letters and digits only, lower-cased: the form stock lines are compared in.</summary>
+    public static string Fold(string? text) =>
+        string.Concat((text ?? string.Empty).Where(char.IsLetterOrDigit)).ToLowerInvariant();
+
+    /// <summary>Case-insensitive match of <paramref name="token"/> as whole word(s), so "the" never hits "there".</summary>
+    public static bool ContainsWord(string text, string token) =>
+        token.Length > 0
+        && Regex.IsMatch(text, $@"(?<!\w){Regex.Escape(token)}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }
 
 /// <summary>
 /// Turns the Gold Saucer Attendant's chat line into a <see cref="GateAnnouncement"/>.
 /// Pure and Dalamud-free so it can be unit tested without the game.
 ///
-/// The live EN line reads roughly:
-///   A limited-time event “Cliffhanger” is now underway in the Event Square.
+/// The English start line (NpcYell 2450) reads, for example:
+///   The limited-time event “Cliffhanger” is now underway in Wonder Square East. All guests are encouraged to participate!
 /// </summary>
 public static class GateAnnouncementParser
 {
     private static readonly char[] OpenQuotes = ['“', '"', '「', '『', '«', '„'];
-    private static readonly char[] CloseQuotes = ['”', '"', '」', '』', '»'];
+    private static readonly char[] CloseQuotes = ['”', '"', '」', '』', '»', '“'];
 
     private static readonly string[] AnnouncementMarkers =
     [
@@ -32,34 +98,76 @@ public static class GateAnnouncementParser
         "is now underway",
     ];
 
+    private static readonly Regex EnglishPlace = new(@"\b(?:in|at)\s+(?<place>.+?)(?:[.!?](?:\s|$)|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>
-    /// True when the Gold Saucer Attendant announced a GATE and a name could be read out of it.
-    /// <paramref name="extraNames"/> lets user-supplied names count as known GATEs.
+    /// Classifies an attendant line: a named start, the generic start (candidates from the schedule at
+    /// <paramref name="nowUtc"/>), an end line, or nothing. Player chat is never accepted.
+    /// </summary>
+    public static GateYellKind Read(
+        string? sender,
+        string? message,
+        DateTime nowUtc,
+        out GateAnnouncement? announcement,
+        IReadOnlyCollection<string>? extraNames = null,
+        GateLexicon? lexicon = null)
+    {
+        announcement = null;
+        lexicon ??= GateLexicon.English;
+
+        var text = GateText.Normalize(message);
+        if (text.Length == 0 || !lexicon.IsAttendant(sender))
+            return GateYellKind.None;
+
+        if (lexicon.IsEnd(text))
+            return GateYellKind.End;
+
+        if (lexicon.IsGenericStart(text))
+        {
+            announcement = GateAnnouncement.Generic(GateSchedule.CandidatesAt(nowUtc), sender!.Trim(), text);
+            return GateYellKind.GenericStart;
+        }
+
+        if (!TryParse(sender, message, out var named, extraNames, lexicon))
+            return GateYellKind.None;
+
+        announcement = named;
+        return GateYellKind.NamedStart;
+    }
+
+    /// <summary>
+    /// True when the Gold Saucer Attendant announced a GATE by name and the name could be read out of it.
+    /// <paramref name="extraNames"/> lets user-supplied names count as known GATEs. The attendant's stock
+    /// lines (generic start, entries closed, concluded) never parse, whatever extra names are set.
     /// Player chat is never accepted, even when it copies the announcement wording.
     /// </summary>
     public static bool TryParse(
         string? sender,
         string? message,
         out GateAnnouncement announcement,
-        IReadOnlyCollection<string>? extraNames = null)
+        IReadOnlyCollection<string>? extraNames = null,
+        GateLexicon? lexicon = null)
     {
         announcement = null!;
+        lexicon ??= GateLexicon.English;
 
-        var text = Normalize(message);
+        var text = GateText.Normalize(message);
         if (text.Length == 0)
             return false;
 
         // Exact attendant only — substring would let forged sender names through.
-        var fromAttendant = IsAttendant(sender);
-        if (!fromAttendant)
+        if (!lexicon.IsAttendant(sender))
+            return false;
+
+        if (lexicon.IsStockLine(text))
             return false;
 
         var marked = AnnouncementMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
 
-        var name = ExtractQuotedName(text);
+        var (name, nameEnd) = ExtractQuotedName(text, lexicon);
         // Unquoted custom names only count on an announcement line; otherwise "the" fires on any chatter.
         if (name.Length == 0)
-            name = ExtractKnownGateName(text, marked ? extraNames : null);
+            (name, nameEnd) = ExtractKnownGateName(text, marked ? extraNames : null, lexicon);
 
         if (name.Length == 0)
             return false;
@@ -69,84 +177,88 @@ public static class GateAnnouncementParser
         if (!marked && !known)
             return false;
 
-        announcement = new GateAnnouncement(name, ExtractLocation(text), sender!.Trim(), text);
+        announcement = new GateAnnouncement(name, ExtractLocation(text, nameEnd, lexicon), sender!.Trim(), text);
         return true;
     }
 
-    /// <summary>True when <paramref name="sender"/> is exactly the Gold Saucer Attendant.</summary>
-    public static bool IsAttendant(string? sender) =>
-        !string.IsNullOrWhiteSpace(sender)
-        && string.Equals(sender.Trim(), GateCatalog.AttendantSender, StringComparison.OrdinalIgnoreCase);
+    /// <summary>True when <paramref name="sender"/> is exactly the Gold Saucer Attendant (English name).</summary>
+    public static bool IsAttendant(string? sender) => GateLexicon.English.IsAttendant(sender);
 
     private static bool IsKnownGate(string name, IReadOnlyCollection<string>? extraNames)
     {
         if (GateCatalog.KnownGates.Any(g => string.Equals(name, g, StringComparison.OrdinalIgnoreCase)))
             return true;
 
-        if (extraNames is null)
-            return false;
-
-        foreach (var extra in extraNames)
-        {
-            if (string.IsNullOrWhiteSpace(extra))
-                continue;
-
-            var token = extra.Trim();
-            if (token.Length < GateMatcher.MinCustomTokenLength)
-                continue;
-
-            // Exact match, or the extracted name contains the custom token (same rule as the matcher).
-            if (string.Equals(name, token, StringComparison.OrdinalIgnoreCase)
-                || ContainsWord(name, token))
-                return true;
-        }
-
-        return false;
+        return CustomSafe(extraNames).Any(token =>
+            string.Equals(name, token, StringComparison.OrdinalIgnoreCase) || GateText.ContainsWord(name, token));
     }
 
-    /// <summary>Folds unicode oddities and whitespace so matching does not depend on them.</summary>
-    private static string Normalize(string? message)
+    /// <summary>
+    /// The quoted span naming the GATE, with the quotes stripped and whitespace collapsed, and the index just past it.
+    /// A span that is a GATE the client names (mapped to its English name) wins over the first span, because the
+    /// Japanese line quotes the place first: 「ワンダースクウェア東」にて、…「救出！ ミニオンレスキュー」が始まりました。
+    /// </summary>
+    private static (string Name, int End) ExtractQuotedName(string text, GateLexicon lexicon)
     {
-        if (string.IsNullOrWhiteSpace(message))
-            return string.Empty;
-
-        var text = message.Replace('\u00a0', ' ').Replace('\u3000', ' ').Replace("’", "'");
-        return text.Trim();
-    }
-
-    /// <summary>First quoted span, with the quotes stripped and whitespace collapsed.</summary>
-    private static string ExtractQuotedName(string text)
-    {
+        var first = (Name: string.Empty, End: -1);
         var open = text.IndexOfAny(OpenQuotes);
         while (open >= 0)
         {
             var close = text.IndexOfAny(CloseQuotes, open + 1);
+            if (close < 0)
+                break;
+
             if (close > open + 1)
             {
-                var candidate = Collapse(text[(open + 1)..close]);
+                var candidate = GateText.Normalize(text[(open + 1)..close]);
                 if (candidate.Length > 0)
-                    return candidate;
+                {
+                    var canonical = lexicon.CanonicalGateName(candidate);
+                    if (canonical.Length > 0)
+                        return (canonical, close + 1);
+
+                    if (first.End < 0 && !lexicon.Locations.Any(l => string.Equals(l, candidate, StringComparison.OrdinalIgnoreCase)))
+                        first = (candidate, close + 1);
+                }
             }
 
-            open = open + 1 < text.Length ? text.IndexOfAny(OpenQuotes, open + 1) : -1;
+            open = text.IndexOfAny(OpenQuotes, close + 1);
         }
 
-        return string.Empty;
+        return first.End < 0 ? (string.Empty, 0) : first;
     }
 
-    /// <summary>Fallback for lines that name the GATE without quoting it.</summary>
-    private static string ExtractKnownGateName(string text, IReadOnlyCollection<string>? extraNames)
+    /// <summary>
+    /// Fallback for lines that name the GATE without quoting it. Only the English names: every client's start
+    /// template quotes the GATE, and an unquoted client-language name also turns up in the GATE's own stage lines
+    /// (German NpcYell 9319/9320 name "Der große Yojinbo" while the stage waits).
+    /// </summary>
+    private static (string Name, int End) ExtractKnownGateName(string text, IReadOnlyCollection<string>? extraNames, GateLexicon lexicon)
     {
-        foreach (var gate in GateCatalog.KnownGates.Concat(CustomSafe(extraNames)))
-            if (gate.Length > 0 && ContainsWord(text, gate))
-                return gate;
+        foreach (var (canonical, local) in lexicon.GateNames.Where(p => string.Equals(p.Key, p.Value, StringComparison.Ordinal)))
+        {
+            var match = WordMatch(text, local);
+            if (match is not null)
+                return (canonical, match.Index + match.Length);
+        }
 
-        return string.Empty;
+        foreach (var custom in CustomSafe(extraNames))
+        {
+            var match = WordMatch(text, custom);
+            if (match is not null)
+                return (custom, match.Index + match.Length);
+        }
+
+        return (string.Empty, 0);
     }
 
-    /// <summary>Case-insensitive match of <paramref name="token"/> as whole word(s), so "the" never hits "there".</summary>
-    private static bool ContainsWord(string text, string token) =>
-        Regex.IsMatch(text, $@"(?<!\w){Regex.Escape(token)}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static Match? WordMatch(string text, string token)
+    {
+        if (token.Length == 0)
+            return null;
+        var match = Regex.Match(text, $@"(?<!\w){Regex.Escape(token)}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return match.Success ? match : null;
+    }
 
     private static IEnumerable<string> CustomSafe(IReadOnlyCollection<string>? extraNames) =>
         extraNames?
@@ -154,21 +266,32 @@ public static class GateAnnouncementParser
             .Select(g => g.Trim())
         ?? [];
 
-    /// <summary>Everything after the last " in ", minus trailing punctuation.</summary>
-    private static string ExtractLocation(string text)
+    /// <summary>
+    /// The announced place: one of the places the start line can name (from the client's sheet), or else the
+    /// English "in/at &lt;place&gt;" after the GATE name, cut at the end of that sentence.
+    /// </summary>
+    private static string ExtractLocation(string text, int nameEnd, GateLexicon lexicon)
     {
-        var index = text.LastIndexOf(" in ", StringComparison.OrdinalIgnoreCase);
-        if (index < 0)
+        foreach (var place in lexicon.Locations)
+        {
+            if (place.Length > 0 && text.Contains(place, StringComparison.OrdinalIgnoreCase))
+                return StripEnglishPreposition(place);
+        }
+
+        var tail = text[Math.Clamp(nameEnd, 0, text.Length)..];
+        var match = EnglishPlace.Match(tail);
+        if (!match.Success)
             return string.Empty;
 
-        var location = text[(index + 4)..].Trim().TrimEnd('.', '!', '?', ' ');
-        return Collapse(location);
+        return GateText.Normalize(match.Groups["place"].Value.TrimEnd('.', '!', '?', ' '));
     }
 
-    private static string Collapse(string value)
+    private static string StripEnglishPreposition(string place)
     {
-        var parts = value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return string.Join(' ', parts);
+        foreach (var prefix in new[] { "in ", "at " })
+            if (place.StartsWith(prefix, StringComparison.Ordinal))
+                return place[prefix.Length..];
+        return place;
     }
 }
 
@@ -187,14 +310,14 @@ public static class GateMatcher
     /// <summary>Custom tokens shorter than this are ignored (blocks "" / "a" false positives).</summary>
     public const int MinCustomTokenLength = 3;
 
-    /// <summary>Comma/semicolon separated extras, matched as case-insensitive substrings.</summary>
+    /// <summary>Comma/semicolon separated extras, matched as case-insensitive whole words.</summary>
     public static IEnumerable<string> CustomTokens(string? csv) =>
         string.IsNullOrWhiteSpace(csv)
             ? []
             : csv.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(t => t.Length >= MinCustomTokenLength);
 
-    /// <summary>Is this GATE one of the watched ones?</summary>
+    /// <summary>Is this GATE one of the watched ones? Extra names match whole words, like the parser.</summary>
     public static bool IsWatched(string? gateName, bool allGates, IReadOnlyCollection<string>? selectedGates, string? customCsv)
     {
         if (string.IsNullOrWhiteSpace(gateName))
@@ -209,10 +332,10 @@ public static class GateMatcher
                 && string.Equals(gateName, g.Trim(), StringComparison.OrdinalIgnoreCase)))
             return true;
 
-        return CustomTokens(customCsv).Any(t => gateName.Contains(t, StringComparison.OrdinalIgnoreCase));
+        return CustomTokens(customCsv).Any(t => GateText.ContainsWord(gateName, t));
     }
 
-    /// <summary>The whole decision: enabled, in the right place, watching that GATE.</summary>
+    /// <summary>The whole decision: enabled, in the right place, watching that GATE (or, for the generic line, any candidate).</summary>
     public static bool ShouldAnnounce(GateAnnouncement? announcement, GateWatchSettings settings)
     {
         if (announcement is null || !settings.Enabled)
@@ -220,6 +343,9 @@ public static class GateMatcher
 
         if (settings.OnlyInGoldSaucer && settings.TerritoryType != GateCatalog.GoldSaucerTerritoryId)
             return false;
+
+        if (announcement.IsGeneric)
+            return announcement.Candidates.Any(c => IsWatched(c, settings.AllGates, settings.SelectedGates, settings.CustomGates));
 
         return IsWatched(announcement.GateName, settings.AllGates, settings.SelectedGates, settings.CustomGates);
     }

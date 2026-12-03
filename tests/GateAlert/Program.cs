@@ -4,9 +4,9 @@ using System.Linq;
 using KosHome.Apps.GateAlert.Core;
 
 /// <summary>
-/// Runnable checks for the announcement parser and the watch matcher.
-/// The real announcement wording cannot be generated outside the game, so the
-/// samples here mirror the shapes the Gold Saucer Attendant uses.
+/// Runnable checks for the announcement parser, the watch matcher, the slot schedule and the alert lifetime.
+/// The attendant's real lines (NpcYell rows, verbatim from the installed client and xivapi) are the fixtures in
+/// RealYellTests/LifecycleTests; the older samples above them are hand-written shapes.
 /// Run: dotnet run --project GateAlert.Tests
 /// </summary>
 internal static class Program
@@ -116,8 +116,208 @@ internal static class Program
         Check("null selected list and csv are safe", !GateMatcher.IsWatched("Cliffhanger", false, null, null));
         Check("null announcement says nothing", !GateMatcher.ShouldAnnounce(null, new GateWatchSettings(true, false, inSaucer, true, [], string.Empty)));
 
+        RealYellTests();
+        LifecycleTests();
+
         Console.WriteLine($"\n{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
+    }
+
+    // ---- the attendant's real lines (NpcYell sheet), verbatim from the installed client (Lumina) and xivapi v2 ----
+    // Row 2450 is a template: switch(lnum2, <8 GATE names>) and switch(lnum1, <4 places>). xivapi shows case 0.
+    internal const string Row2450 = "The limited-time event \u201cCliffhanger\u201d is now underway in Wonder Square East. All guests are encouraged to participate!";
+    internal const string Row2451 = "The special limited-time event has concluded.\nWe look forward to your participation in events to come!";
+    internal const string Row2452 = "Entries for the main stage event are now closed.\nThose wishing to observe the show are welcome in Event Square!";
+    internal const string Row2485 = "Come one, come all!\nA special limited-time event has commenced in the halls of the Gold Saucer!";
+    internal const string Row6891 = "Entries for the special limited-time event are now closed.\nWe look forward to your participation in events to come!";
+
+    private static void RealYellTests()
+    {
+        // G1: the location stops at the end of the sentence; newlines never reach the alert.
+        Parses(Attendant, Row2450, "Cliffhanger", "Wonder Square East");
+        Parses(Attendant, Row2450.Replace(". All", ".\nAll"), "Cliffhanger", "Wonder Square East");
+        Parses(Attendant, Row2450.Replace(". All", ".\r\nAll"), "Cliffhanger", "Wonder Square East");
+        Parses(Attendant, "The limited-time event \u201cThe Slice Is Right\u201d is now underway in Event Square. All guests are encouraged to participate!",
+            "The Slice Is Right", "Event Square");
+        Parses(Attendant, "The limited-time event \u201cAir Force One\u201d is now underway at the Cactpot Board. All guests are encouraged to participate!",
+            "Air Force One", "the Cactpot Board");
+
+        // G2: typed extra names match whole words, the same rule the parser uses.
+        Check("extra name 'ice' does not watch The Slice Is Right", !GateMatcher.IsWatched("The Slice Is Right", false, [], "ice"));
+        Check("extra name 'slice' watches The Slice Is Right", GateMatcher.IsWatched("The Slice Is Right", false, [], "slice"));
+        Check("extra name 'wind blows' watches Any Way the Wind Blows", GateMatcher.IsWatched("Any Way the Wind Blows", false, [], "wind blows"));
+        Check("extra name 'liff' does not watch Cliffhanger", !GateMatcher.IsWatched("Cliffhanger", false, [], "liff"));
+
+        // G3a: an extra name that occurs in the attendant's stock lines never turns them into a GATE start.
+        Rejects(Attendant, Row2451, ["event"]);
+        Rejects(Attendant, Row2451, ["events to come"]);
+        Rejects(Attendant, Row6891, ["event"]);
+        Rejects(Attendant, Row6891, ["limited-time event"]);
+        Rejects(Attendant, Row2452, ["event"]);
+        Rejects(Attendant, Row2485, ["Gold Saucer"]);
+        Rejects(Attendant, Row2485, ["event"]);
+        Rejects(Attendant, Row2451);
+        Rejects(Attendant, Row6891);
+        Rejects(Attendant, Row2485);
+    }
+
+
+    // ---- client-language data, verbatim from the installed client (Lumina) and xivapi v2 ----
+    private const string JaAttendant = "お客様案内窓口"; // ENpcResident 1010448 Singular (ja)
+    private const string Ja2450Macro = "<sound(1,51)>「<switch(lnum1,ワンダースクウェア東,イベントスクウェア,ラウンドスクウェア,くじテンダーボード)>」にて、ゴールドソーサー主催の、<br><switch(lnum2,「救出！ ミニオンレスキュー」,「激走！ ラプトル運送」,「追跡！ スキンチェンジャー」,「特訓！ ダンスマスター」,「暴風！ はないきフンガー」,「挑戦！ ジャンピングアスレチック」,「出撃！ エアフォースパイロット」,「一閃！ 斬魔・デ・三昧」)>が始まりました。<br>皆様のご参加を、お待ちしております！";
+    private const string Ja2450 = "「ワンダースクウェア東」にて、ゴールドソーサー主催の、\n「救出！ ミニオンレスキュー」が始まりました。\n皆様のご参加を、お待ちしております！";
+    private const string Ja2485 = "ゴールドソーサー主催の「限定イベント」を開始いたしました。\n皆様のご参加を、お待ちしております！";
+    private const string Ja2451 = "ただいまを持ちまして、「限定イベント」を終了いたします。\nまたのご参加を、お待ちしております！";
+    private const string Ja6891 = "「限定イベント」の受付を終了いたしました。\nまたのご参加を、お待ちしております！";
+    private const string De2450Macro = @"<sound(1,51)><switch(lnum1,Auf dem Platz der Wunder \(Ost\),Im Varieté-Saal,Im Rondell,Am Glückskaktor-Schalter)> hat das GATE „<switch(lnum2,Rettet meinen Begleiter!,Achtung\, zerbrechlich!,Haltet den Imp!,Schwing dein Bein!,Hungaaa\, Hungaaa!,Kaktor-Kletterwand-Gekraxel,Luftwaffe\, Feuer frei!,Der große Yojinbo)>“ begonnen! Wir bitten um rege Teilnahme!";
+    private const string Fr2450Macro = "<sound(1,51)>Nous avons le plaisir de vous annoncer que l'attraction <switch(lnum2,“Mascotte en détresse”,“Attention\\, fragile”,“Sus à l'imp-osteur”,“Voulez-vous danser<nbsp>?”,“Un sacré courant d'air”,“Haute voltige”,“As de l'air”,“La coupe est pleine”)> se déroule ac<->tu<->el<->le<->ment au <switch(lnum1,square des merveilles,square des spectacles,square du rond-point,comptoir du Méga Cactpot)>. Nous vous y attendons avec impatience<nbsp>!";
+    private const string Fr2450 = "Nous avons le plaisir de vous annoncer que l'attraction “Mascotte en détresse” se déroule ac\u00adtu\u00adel\u00adle\u00adment au square des merveilles. Nous vous y attendons avec impatience\u00a0!";
+
+    // GoldSaucerTextData rows 91/71/161/171/181 = Cliffhanger / Any Way the Wind Blows / Leap of Faith / Air Force One / The Slice Is Right.
+    private static GateLexicon JaLexicon() => GateLexicon.WithClientText(
+        JaAttendant,
+        [new("Cliffhanger", "救出！ ミニオンレスキュー"), new("Any Way the Wind Blows", "暴風！ はないきフンガー"), new("Leap of Faith", "挑戦！ ジャンピングアスレチック"),
+         new("Air Force One", "出撃！ エアフォースパイロット"), new("The Slice Is Right", "一閃！ 斬魔・デ・三昧")],
+        [Ja2485],
+        [Ja2451, Ja6891],
+        GateLexicon.SwitchCases(Ja2450Macro, "lnum1"));
+
+    private static GateLexicon DeLexicon() => GateLexicon.WithClientText(
+        "Rezeptionist",
+        [new("Cliffhanger", "Rettet meinen Begleiter!"), new("Any Way the Wind Blows", "Hungaaa, Hungaaa!"), new("Leap of Faith", "Kaktor-Kletterwand"),
+         new("Air Force One", "Luftwaffe, Feuer frei!"), new("The Slice Is Right", "Der große Yojinbo")],
+        ["Wieder haben wir ein spannendes GATE in den Haupthallen gestartet! Um rege Teilnahme wird gebeten!"],
+        ["Das GATE ist beendet. Wir bedanken uns herzlich für das ent\u00adgegen\u00adge\u00adbrachte Interesse!"],
+        GateLexicon.SwitchCases(De2450Macro, "lnum1"));
+
+    private static GateLexicon FrLexicon() => GateLexicon.WithClientText(
+        "réceptionniste",
+        [new("Cliffhanger", "Mascotte en détresse"), new("Leap of Faith", "Haute voltige")],
+        [], [],
+        GateLexicon.SwitchCases(Fr2450Macro, "lnum1"));
+
+    private static readonly DateTime At0000 = new(2026, 12, 3, 10, 0, 4, DateTimeKind.Utc);
+    private static readonly DateTime At0020 = new(2026, 12, 3, 10, 20, 3, DateTimeKind.Utc);
+    private static readonly DateTime At0040 = new(2026, 12, 3, 10, 40, 9, DateTimeKind.Utc);
+
+    private static void LifecycleTests()
+    {
+        // ---- G4: the generic start line and the real-time slot schedule ----
+        Check("schedule :00 = Air Force One / Cliffhanger / Leap of Faith",
+            GateSchedule.CandidatesAt(At0000).SequenceEqual(["Air Force One", "Cliffhanger", "Leap of Faith"]));
+        Check("schedule :20 = Any Way the Wind Blows / The Slice Is Right / Air Force One",
+            GateSchedule.CandidatesAt(At0020).SequenceEqual(["Any Way the Wind Blows", "The Slice Is Right", "Air Force One"]));
+        Check("schedule :40 = The Slice Is Right / Leap of Faith / Air Force One",
+            GateSchedule.CandidatesAt(At0040).SequenceEqual(["The Slice Is Right", "Leap of Faith", "Air Force One"]));
+        Check("a yell a few seconds early counts for the coming slot",
+            GateSchedule.CandidatesAt(new DateTime(2026, 12, 3, 10, 59, 40, DateTimeKind.Utc)).SequenceEqual(GateSchedule.CandidatesAt(At0000)));
+        Check("every schedule name is a known GATE",
+            new[] { At0000, At0020, At0040 }.SelectMany(GateSchedule.CandidatesAt).All(n => GateCatalog.KnownGates.Contains(n)));
+
+        Kind("generic line (2485) is a generic start", Attendant, Row2485, At0020, GateYellKind.GenericStart, out var generic);
+        Check("generic start carries the :20 candidates", generic is not null
+            && generic.Candidates.SequenceEqual(["Any Way the Wind Blows", "The Slice Is Right", "Air Force One"]));
+        Check("generic alert text names the candidates", generic is not null
+            && generic.ChatBody == "A GATE started: one of Any Way the Wind Blows / The Slice Is Right / Air Force One");
+        Kind("generic line with CRLF is a generic start", Attendant, Row2485.Replace("\n", "\r\n"), At0020, GateYellKind.GenericStart, out _);
+        Kind("generic line stays generic with extra name 'Gold Saucer'", Attendant, Row2485, At0020, GateYellKind.GenericStart, out _, ["Gold Saucer"]);
+        Kind("generic line from a player is ignored", "Random Player", Row2485, At0020, GateYellKind.None, out _);
+        Kind("named line (2450) is a named start", Attendant, Row2450, At0000, GateYellKind.NamedStart, out var named);
+        Check("named start reads Cliffhanger @ Wonder Square East", named is { GateName: "Cliffhanger", Location: "Wonder Square East", IsGeneric: false });
+
+        var inSaucer = GateCatalog.GoldSaucerTerritoryId;
+        Check("generic fires when any candidate is watched", generic is not null
+            && GateMatcher.ShouldAnnounce(generic, new GateWatchSettings(true, true, inSaucer, false, ["The Slice Is Right"], string.Empty)));
+        Check("generic stays quiet when no candidate is watched", generic is not null
+            && !GateMatcher.ShouldAnnounce(generic, new GateWatchSettings(true, true, inSaucer, false, ["Cliffhanger"], "leap")));
+        Check("generic fires with Every GATE on", generic is not null
+            && GateMatcher.ShouldAnnounce(generic, new GateWatchSettings(true, true, inSaucer, true, [], string.Empty)));
+        Check("generic fires for an extra name matching a candidate", generic is not null
+            && GateMatcher.ShouldAnnounce(generic, new GateWatchSettings(true, true, inSaucer, false, [], "wind blows")));
+
+        // ---- G3b: end lines are recognised, reminders stop on them and never outlive the slot ----
+        Kind("entries-closed line (6891) is an end", Attendant, Row6891, At0000, GateYellKind.End, out _);
+        Kind("concluded line (2451) is an end", Attendant, Row2451, At0000, GateYellKind.End, out _);
+        Kind("main-stage entries-closed line (2452) is an end", Attendant, Row2452, At0000, GateYellKind.End, out _);
+        Kind("end line with extra name 'event' is still an end", Attendant, Row6891, At0000, GateYellKind.End, out _, ["event"]);
+        Kind("end line from a player is ignored", "Random Player", Row6891, At0000, GateYellKind.None, out _);
+
+        var cliff = new GateAnnouncement("Cliffhanger", "Wonder Square East", Attendant, Row2450);
+        var tracker = new GateAlertTracker();
+        Check("first start fires", tracker.TryStart(cliff, At0000, 5, 60));
+        Check("first reminder after the interval", tracker.TryReminder(At0000.AddSeconds(61), _ => true, 60, out _, out var i2, out var t2) && i2 == 2 && t2 == 5);
+        tracker.OnEnd();
+        Check("an end line stops the reminders", !tracker.TryReminder(At0000.AddSeconds(200), _ => true, 60, out _, out _, out _) && tracker.RepeatsRemaining == 0);
+
+        tracker = new GateAlertTracker();
+        tracker.TryStart(cliff, At0000, 10, 300);
+        var fired = 0;
+        for (var t = At0000; t < At0000.AddHours(1); t = t.AddSeconds(1))
+            if (tracker.TryReminder(t, _ => true, 300, out _, out _, out _))
+                fired++;
+        Check($"reminders stop at the next GATE slot (10 x 300 s from :00:04 gives 3 reminders, got {fired})", fired == 3);
+
+        // ---- reminder / dedup decisions (moved out of GateWatcher) ----
+        tracker = new GateAlertTracker();
+        var genericCliff = new GateAnnouncement("a GATE", string.Empty, Attendant, Row2485) { Candidates = ["Air Force One", "Cliffhanger", "Leap of Faith"] };
+        Check("same GATE repeated 11 s later in the same slot is not a second alert",
+            tracker.TryStart(cliff, At0000, 3, 45) & !tracker.TryStart(cliff, At0000.AddSeconds(11), 3, 45));
+        Check("a generic line after a named one in the same slot is dropped", !tracker.TryStart(genericCliff, At0000.AddSeconds(20), 3, 45));
+        tracker = new GateAlertTracker();
+        Check("a named line after a generic one in the same slot still fires",
+            tracker.TryStart(genericCliff, At0020, 3, 45) & tracker.TryStart(cliff with { GateName = "The Slice Is Right" }, At0020.AddSeconds(5), 3, 45));
+        Check("a second generic line in the same slot is dropped", !tracker.TryStart(genericCliff, At0020.AddSeconds(30), 3, 45));
+        Check("the next slot fires again", tracker.TryStart(cliff, At0040, 3, 45));
+        Check("a reminder stops when the GATE is no longer watched",
+            !tracker.TryReminder(At0040.AddMinutes(1), _ => false, 45, out _, out _, out _) && tracker.RepeatsRemaining == 0);
+        tracker = new GateAlertTracker();
+        tracker.TryStart(cliff, At0000, 3, 45);
+        tracker.Cancel();
+        Check("stop nagging cancels the reminders", !tracker.TryReminder(At0000.AddMinutes(2), _ => true, 45, out _, out _, out _));
+
+        // ---- G5: client-language text from the game's own sheets ----
+        Check("lnum1 cases of the Japanese 2450 template", GateLexicon.SwitchCases(Ja2450Macro, "lnum1").SequenceEqual(["ワンダースクウェア東", "イベントスクウェア", "ラウンドスクウェア", "くじテンダーボード"]));
+        Check("lnum1 cases of the German 2450 template unescape \\( and \\)", GateLexicon.SwitchCases(De2450Macro, "lnum1").SequenceEqual(["Auf dem Platz der Wunder (Ost)", "Im Varieté-Saal", "Im Rondell", "Am Glückskaktor-Schalter"]));
+        Check("lnum2 cases of the German 2450 template unescape \\,", GateLexicon.SwitchCases(De2450Macro, "lnum2").Count == 8 && GateLexicon.SwitchCases(De2450Macro, "lnum2")[1] == "Achtung, zerbrechlich!");
+        Check("lnum2 cases of the French 2450 template resolve <nbsp>", GateLexicon.SwitchCases(Fr2450Macro, "lnum2")[3] == "“Voulez-vous danser ?”");
+        Check("a missing switch gives no cases", GateLexicon.SwitchCases("plain text", "lnum1").Count == 0);
+        Check("an unterminated switch gives no cases", GateLexicon.SwitchCases("<switch(lnum1,a,b", "lnum1").Count == 0);
+
+        var ja = JaLexicon();
+        Kind("Japanese named line reads with the Japanese lexicon", JaAttendant, Ja2450, At0000, GateYellKind.NamedStart, out var jaNamed, lexicon: ja);
+        Check("Japanese named line: Cliffhanger @ ワンダースクウェア東 (the place quoted first is not the GATE)",
+            jaNamed is { GateName: "Cliffhanger", Location: "ワンダースクウェア東" });
+        Kind("Japanese generic line is a generic start", JaAttendant, Ja2485, At0040, GateYellKind.GenericStart, out _, lexicon: ja);
+        Kind("Japanese entries-closed line is an end", JaAttendant, Ja6891, At0000, GateYellKind.End, out _, lexicon: ja);
+        Kind("Japanese concluded line is an end", JaAttendant, Ja2451, At0000, GateYellKind.End, out _, lexicon: ja);
+        Kind("Japanese line from an unknown sender is ignored", "冒険者", Ja2450, At0000, GateYellKind.None, out _, lexicon: ja);
+        Kind("Japanese line without client text does not fire (safe)", JaAttendant, Ja2450, At0000, GateYellKind.None, out _);
+        Kind("Japanese line from the English sender name does not fire falsely", Attendant, Ja2450, At0000, GateYellKind.None, out _);
+        Kind("English lines still read with a Japanese lexicon", Attendant, Row2450, At0000, GateYellKind.NamedStart, out _, lexicon: ja);
+
+        var de = DeLexicon();
+        Kind("German named line reads", "Rezeptionist", "Im Rondell hat das GATE „Kaktor-Kletterwand-Gekraxel“ begonnen! Wir bitten um rege Teilnahme!", At0040, GateYellKind.NamedStart, out var deNamed, lexicon: de);
+        Check("German named line: Leap of Faith @ Im Rondell", deNamed is { GateName: "Leap of Faith", Location: "Im Rondell" });
+        Kind("German stage line naming the GATE unquoted (NpcYell 9320) is not a start", "Rezeptionist",
+            "Wir bitten um Aufmerksamkeit! Das Warten hat ein Ende! Der große Yojinbo wird jeden Moment die Bühne betreten!", At0020, GateYellKind.None, out _, lexicon: de);
+        Kind("German concluded line with soft hyphens is an end", "Rezeptionist", "Das GATE ist beendet. Wir bedanken uns herzlich für das entgegengebrachte Interesse!", At0000, GateYellKind.End, out _, lexicon: de);
+        Kind("German generic line is a generic start", "Rezeptionist", "Wieder haben wir ein spannendes GATE in den Haupthallen gestartet! Um rege Teilnahme wird gebeten!", At0000, GateYellKind.GenericStart, out _, lexicon: de);
+
+        Kind("French named line (soft hyphens, nbsp) reads", "Réceptionniste", Fr2450, At0000, GateYellKind.NamedStart, out var frNamed, lexicon: FrLexicon());
+        Check("French named line: Cliffhanger @ square des merveilles", frNamed is { GateName: "Cliffhanger", Location: "square des merveilles" });
+
+        // ---- G6: the text and number boxes save once, when the edit ends ----
+        Check("typing in a box does not save", !EditCommit.ShouldSave(changed: true, itemActive: true, deactivatedAfterEdit: false));
+        Check("leaving an edited box saves", EditCommit.ShouldSave(changed: false, itemActive: false, deactivatedAfterEdit: true));
+        Check("a +/- step click saves", EditCommit.ShouldSave(changed: true, itemActive: false, deactivatedAfterEdit: false));
+        Check("an idle frame does not save", !EditCommit.ShouldSave(changed: false, itemActive: false, deactivatedAfterEdit: false));
+    }
+
+    private static void Kind(string what, string sender, string message, DateTime now, GateYellKind expected, out GateAnnouncement? announcement,
+        IReadOnlyCollection<string>? extra = null, GateLexicon? lexicon = null)
+    {
+        var got = GateAnnouncementParser.Read(sender, message, now, out announcement, extra, lexicon);
+        Check($"{what} (got {got})", got == expected);
     }
 
     private static void Parses(string sender, string message, string expectedName, string expectedLocation, IReadOnlyCollection<string>? extra = null)
