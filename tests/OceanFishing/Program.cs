@@ -21,6 +21,7 @@ internal static class Program
     private const uint SeafaringToad = 32094, Hafgufa = 32074, Placodus = 32114;
     private const uint Taniwha = 40540, GlassDragon = 40560, JewelOfPlumSpring = 40600, HellsClaw = 40580;
     private const uint Manasvin = 51247, Akupara = 51228;
+    private const uint GreatGrandmarlin = 29758, HiAetherlouse = 29761;
     private const uint Ragworm = 29714, Krill = 29715, PlumpWorm = 29716;
     private const uint GaladionChovy = 28938, Drunkfish = 29744, LeopardPrawn = 40543, SilentShark = 40548;
 
@@ -31,6 +32,7 @@ internal static class Program
         var schedule = new Schedule(data);
 
         DataSection(data);
+        DataGapsSection(data);
         ScheduleSection(data, schedule, Path.Combine(dir, "route-py-schedule.json"));
         DisplaySection(data, schedule);
         AlarmSection(data, schedule);
@@ -104,6 +106,37 @@ internal static class Program
         Equal(data.Missions[4].Tug, 1, "mission 4 counts weak bites (!)");
         Check(data.FishParameter.Count == 259 && data.FishParameter.Values.All(v => v is >= 828 and < 1522),
             "259 fish map to fish-guide rows inside the caught-fish bitmap (ClientStructs bitCount 1522)");
+    }
+
+    /// <summary>Values filled in from two independent sources (the community Ocean Fishing Spreadsheet and Teamcraft's
+    /// crowd-sourced catch records), and the gaps that remain because the sources disagreed or one had too few samples.</summary>
+    private static void DataGapsSection(OceanData data)
+    {
+        Console.WriteLine("Data gaps (hooksets, mooch bite times)");
+        char HookAt(uint spot, uint item) => data.FishAt(spot).Single(f => f.Item == item).Hook;
+
+        // Item ids from the game's Item sheet; spots are FishingSpot rows (334/335 Unnamed Island, 336/337 Thavnair).
+        Equal(HookAt(334, 51209), 'P', "First Mate's Finger: Precision");
+        Equal(HookAt(334, 51210), 'W', "Specterfish: Powerful");
+        Equal(HookAt(334, 51217), 'P', "Spectral Starfish: Precision despite a heavy (!!!) bite");
+        Equal(HookAt(335, Akupara), 'W', "Akupara: Powerful");
+        Check(HookAt(336, 51687) == 'P' && HookAt(337, 51687) == 'P', "Junior Jinbei: Precision at both Thavnair spots");
+        Equal(HookAt(337, 51243), 'W', "Satrapsaurus: Powerful");
+
+        // Left empty: the sources disagree (Darpana, Pliosaurus) or Teamcraft has under 10 hookset samples.
+        Check(new (uint Spot, uint Item)[] { (334, 51218), (337, 51241), (337, 51246), (337, Manasvin) }.All(x => HookAt(x.Spot, x.Item) == '\0'),
+            "Frolicsome Fish, Darpana, Pliosaurus and Manasvin stay without a hookset");
+
+        var grandmarlin = data.Fish(GreatGrandmarlin)!;
+        Check(grandmarlin.Bites.SequenceEqual([new BiteInfo(HiAetherlouse, 2, 3, false)]),
+            "Great Grandmarlin: 2-3 s on a Hi-aetherlouse mooch");
+
+        var all = data.Spots.Values.SelectMany(s => s).ToList();
+        var noHook = all.Count(f => f.Hook == '\0');
+        var moochNoBite = all.Count(f => f.MoochFrom.Count > 0 && f.Bites.Count == 0);
+        Equal(noHook, 4, "fish rows still without a hookset");
+        Equal(moochNoBite, 6, "mooch fish still without a bite time");
+        Check(all.All(f => f.Hook is 'P' or 'W' or '\0'), "every hookset is P, W or empty");
     }
 
     private static void ScheduleSection(OceanData data, Schedule schedule, string fixturePath)
