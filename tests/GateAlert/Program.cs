@@ -120,6 +120,7 @@ internal static class Program
         LifecycleTests();
         DirectorTests();
         MapLinkTests();
+        FixedPositionTests();
 
         Console.WriteLine($"\n{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
@@ -242,6 +243,75 @@ internal static class Program
         Check("infinity is refused", !GateMapLink.TryBuild(gs, 196, 1, float.PositiveInfinity, out _));
         Check("a coordinate past the map edge is refused", !GateMapLink.TryBuild(gs, 196, 5000f, 1, out _) && !GateMapLink.TryBuild(gs, 196, 1, -5000f, out _));
         Check("refused gives no point", !GateMapLink.TryBuild(132, 196, 1, 1, out var none) && none == default);
+    }
+
+    // ---- chat-only map flag: fixed GATE markers (GFATE.GFATEParams[].LGBPopRange -> Level row, Map 196) ----
+    // Map coordinate from a raw link, the way Dalamud's MapLinkPayload converts it: scale = SizeFactor / 100,
+    // coord = 41 / scale * ((raw / 1000 + offset) * scale + 1024) / 2048 + 1. Map 196: SizeFactor 400, offsets 0.
+    private static double MapCoordinate(int raw, double sizeFactor = 400, double offset = 0)
+    {
+        var scale = sizeFactor / 100.0;
+        return 41.0 / scale * ((raw / 1000.0 + offset) * scale + 1024.0) / 2048.0 + 1.0;
+    }
+
+    private static bool Near(GateMapPoint p, double guideX, double guideY) =>
+        Math.Abs(MapCoordinate(p.RawX) - guideX) <= 0.5 && Math.Abs(MapCoordinate(p.RawY) - guideY) <= 0.5;
+
+    private static GateAnnouncement Line(string gate, string place) =>
+        GateAnnouncementParser.TryParse(Attendant,
+            $"The limited-time event \u201c{gate}\u201d is now underway {(place == "the Cactpot Board" ? "at" : "in")} {place}. All guests are encouraged to participate!",
+            out var a) ? a : throw new InvalidOperationException("fixture did not parse");
+
+    private static void FixedPositionTests()
+    {
+        // The guide's coordinates (Console Games Wiki NPC pages; The Slice Is Right also the Patch 5.1 notes).
+        Check("Cliffhanger in Wonder Square East: a flag near (7.1, 7.0)",
+            GatePositions.TryFind(Line("Cliffhanger", "Wonder Square East"), out var cl) && Near(cl, 7.1, 7.0));
+        Check("Any Way the Wind Blows: a flag near (7.6, 4.7)",
+            GatePositions.TryFind(Line("Any Way the Wind Blows", "Event Square"), out var wind) && Near(wind, 7.6, 4.7));
+        Check("The Slice Is Right: a flag near (7.6, 4.7)",
+            GatePositions.TryFind(Line("The Slice Is Right", "Event Square"), out var slice) && Near(slice, 7.6, 4.7));
+        Check("Leap of Faith: a flag at the entry NPC near (4.9, 4.8)",
+            GatePositions.TryFind(Line("Leap of Faith", "Round Square"), out var leap) && Near(leap, 4.9, 4.8));
+        Check("Air Force One: a flag at the entry NPC near (4.9, 4.8)",
+            GatePositions.TryFind(Line("Air Force One", "Round Square"), out var afo) && Near(afo, 4.9, 4.8));
+
+        // Exact raw values: the Level rows' world X/Z through GateMapLink (x 1000, rounded).
+        Check("Cliffhanger (Wonder Square East) raw = Level 4982059", cl == new GateMapPoint(144, 196, 49601, 45089));
+        Check("Any Way the Wind Blows raw = Level 5126495", wind == new GateMapPoint(144, 196, 77593, -69821));
+        Check("The Slice Is Right raw = Level 8138065", slice == new GateMapPoint(144, 196, 77893, -69821));
+        Check("Leap of Faith raw = Level 7621822", leap == new GateMapPoint(144, 196, -57862, -65399));
+        Check("Air Force One raw = Level 7773571", afo == new GateMapPoint(144, 196, -57862, -65399));
+
+        Check("the attendant's real line (NpcYell 2450 case 0) gets a flag",
+            GateAnnouncementParser.TryParse(Attendant, Row2450, out var real) && GatePositions.TryFind(real, out var realPoint) && realPoint == cl);
+        Check("every table row builds through GateMapLink (Gold Saucer, map 196)",
+            GatePositions.Table.Count > 0 && GatePositions.Table.All(t =>
+                GateMapLink.TryBuild(GateCatalog.GoldSaucerTerritoryId, GatePositions.GoldSaucerMapId, t.WorldX, t.WorldZ, out var q) && q.MapId == 196));
+        Check("every table row is a GATE the attendant can announce", GatePositions.Table.All(t => GateCatalog.KnownGates.Contains(t.GateName)));
+        Check("every live GATE has a flag somewhere", GateCatalog.KnownGates.All(g => GatePositions.Table.Any(t => t.GateName == g)));
+        Check("the GATE name matches case-insensitively",
+            GatePositions.TryFind(new GateAnnouncement("the slice is right", "Event Square", Attendant, "x"), out var lower) && lower == slice);
+
+        // Left out: single-sourced or unknown.
+        Check("Cliffhanger in Round Square: no flag (only one precise source)", !GatePositions.TryFind(Line("Cliffhanger", "Round Square"), out _));
+        Check("Cliffhanger with no place: no flag (two courses)", !GatePositions.TryFind(new GateAnnouncement("Cliffhanger", "", Attendant, "x"), out _));
+        Check("Cliffhanger with a client-language place: no flag", !GatePositions.TryFind(new GateAnnouncement("Cliffhanger", "Wunderplatz Ost", Attendant, "x"), out _));
+        Check("generic start (no GATE named): no flag",
+            !GatePositions.TryFind(GateAnnouncement.Generic(["Cliffhanger", "Leap of Faith"], Attendant, Row2485), out _));
+        Check("a custom name: no flag", !GatePositions.TryFind(new GateAnnouncement("Blunderville Sprint", "Event Square", Attendant, "x"), out _));
+        Check("a retired GATE: no flag", !GatePositions.TryFind(new GateAnnouncement("Vase Off", "Wonder Square East", Attendant, "x"), out _));
+        Check("null announcement: no flag", !GatePositions.TryFind(null, out var nothing) && nothing == default);
+
+        // The alert's link: behind ShowMapLink; the game's own marker first; the table for chat-only alerts.
+        var director = new GateMapPoint(144, 196, 1000, 2000);
+        var sliceLine = Line("The Slice Is Right", "Event Square");
+        Check("map link off: no link, even with a director point", GatePositions.ForAlert(false, director, sliceLine) is null);
+        Check("map link off: no link from the table", GatePositions.ForAlert(false, null, sliceLine) is null);
+        Check("map link on + director point: the director's point", GatePositions.ForAlert(true, director, sliceLine) == director);
+        Check("map link on, chat only: the table's point", GatePositions.ForAlert(true, null, sliceLine) == slice);
+        Check("map link on, chat only, unknown place: no link", GatePositions.ForAlert(true, null, Line("Cliffhanger", "Round Square")) is null);
+        Check("map link on, nothing known: no link", GatePositions.ForAlert(true, null, null) is null);
     }
 
     // ---- the attendant's real lines (NpcYell sheet), verbatim from the installed client (Lumina) and xivapi v2 ----
