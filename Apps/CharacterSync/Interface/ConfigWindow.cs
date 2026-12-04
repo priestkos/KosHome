@@ -1,126 +1,147 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
+using KosHome.Apps.CharacterSync.Config;
 
 namespace KosHome.Apps.CharacterSync.Interface;
 
-/// <summary>Main configuration window (drawn inside KosHome's window).</summary>
+/// <summary>Character Sync's settings page, drawn inside KosHome's window. Every change is saved the frame it happens.</summary>
 internal sealed class ConfigWindow : Window
 {
-    private readonly CharacterSyncPlugin plugin;
+    private static readonly string[] Introduction =
+    [
+        "Character Sync lets all your characters share one character's save data.",
+        "Log in on your main character and press the button below: from then on, every login uses that character's save data.",
+        "Your save files themselves are never changed.",
+        "A game restart is recommended after you change these settings.",
+        "Changes are saved as you make them.",
+    ];
 
-    public ConfigWindow(CharacterSyncPlugin plugin)
-        : base("Character Sync###Dalamud.CharacterSync")
+    private readonly CharacterSyncPlugin app;
+
+    public ConfigWindow(CharacterSyncPlugin app)
+        : base("Character Sync###" + CharacterSyncPlugin.AppId)
     {
-        this.plugin = plugin;
+        this.app = app;
     }
 
     public override void Draw()
     {
-        var config = Service.Configuration;
+        this.DrawHeader();
 
-        ImGui.PushTextWrapPos();
-        ImGui.Text("This window allows you to configure Character Sync.");
-        ImGui.Text("Click the button below while being logged in on your main character - all logins from now on will use this character's save data!");
-        ImGui.Text("None of your save data will be modified.");
-        ImGui.Text("Please note that it is recommended to restart your game after changing these settings.");
-        ImGui.Text("Changes are saved automatically.");
-        ImGui.Spacing();
-        ImGui.Text(this.plugin.Status);
-        ImGui.PopTextWrapPos();
-        ImGui.Separator();
-
-        if (!Service.PlayerState.IsLoaded)
+        var player = Service.Player;
+        if (!player.IsLoaded)
         {
-            ImGui.Text("Please log in before using this plugin.");
+            ImGui.Text("Log in to a character to use these settings.");
             return;
         }
 
-        var changed = ImGui.Checkbox("Enable syncing", ref config.IsEnabled);
-
-        if (ImGui.Button("Set save data to current character"))
-        {
-            config.Cid = Service.PlayerState.ContentId;
-            config.SetName = $"{Service.PlayerState.CharacterName} on {Service.PlayerState.HomeWorld.Value.Name}";
-            changed = true;
-        }
-
-        if (config.Cid == 0)
-        {
-            ImGui.Text("No character was set as main character yet.");
-            ImGui.Text("Please click the button above while being logged in on your main character.");
-        }
-        else
-        {
-            ImGui.SameLine();
-            if (ImGui.Button("Clear main character"))
-            {
-                config.Cid = 0;
-                config.SetName = string.Empty;
-                changed = true;
-            }
-            else
-            {
-                ImGui.TextWrapped($"Currently set to {config.SetName} (FFXIV_CHR{config.Cid:X16})");
-            }
-        }
+        var settings = Service.Settings;
+        var dirty = ImGui.Checkbox("Enable syncing", ref settings.IsEnabled);
+        dirty |= DrawMainCharacter(settings, player);
 
         ImGui.Dummy(new Vector2(5, 5));
-        ImGui.TextWrapped(
-            $"The logged in character is {Service.PlayerState.CharacterName} on {Service.PlayerState.HomeWorld.Value.Name} (FFXIV_CHR{Service.PlayerState.ContentId:X16})");
+        ImGui.TextWrapped($"The logged in character is {Describe(player)} (FFXIV_CHR{player.ContentId:X16})");
         ImGui.Dummy(new Vector2(20, 20));
 
-        ImGui.Text("Backups to keep:");
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(150);
-        if (ImGui.InputInt("##backupCount", ref config.BackupCount, 1, 10))
+        dirty |= DrawBackups(settings);
+
+        // Non-short-circuit "|=": every checkbox is drawn every frame.
+        foreach (var (file, _, label) in SyncRules.Files)
+            dirty |= ImGui.Checkbox(label, ref settings.Switch(file));
+
+        if (dirty)
         {
-            config.BackupCount = Math.Max(1, config.BackupCount);
-            changed = true;
-        }
-
-        if (ImGui.Button("Open Backups Folder"))
-            OpenFolder(CharacterSyncPlugin.BackupDirectory);
-
-        if (Directory.Exists(CharacterSyncPlugin.OldBackupDirectory))
-        {
-            ImGui.SameLine();
-            if (ImGui.Button("Open old plugin's backups"))
-                OpenFolder(CharacterSyncPlugin.OldBackupDirectory);
-        }
-
-        changed |= ImGui.Checkbox("Sync Hotbars", ref config.SyncHotbars);
-        changed |= ImGui.Checkbox("Sync Macros", ref config.SyncMacro);
-        changed |= ImGui.Checkbox("Sync Keybinds", ref config.SyncKeybind);
-        changed |= ImGui.Checkbox("Sync Chatlog Settings", ref config.SyncLogfilter);
-        changed |= ImGui.Checkbox("Sync Character Settings", ref config.SyncCharSettings);
-        changed |= ImGui.Checkbox("Sync Keyboard Settings", ref config.SyncKeyboardSettings);
-        changed |= ImGui.Checkbox("Sync Gamepad Settings", ref config.SyncGamepadSettings);
-        changed |= ImGui.Checkbox("Sync Card Sets and Verminion Settings", ref config.SyncCardSets);
-        changed |= ImGui.Checkbox("Sync HUD Layout (ADDON.DAT)", ref config.SyncHudLayout);
-
-        if (changed)
-        {
-            config.Save();
-            Service.PluginLog.Information("CS saved.");
+            settings.Save();
+            Service.Log.Information("Character Sync settings saved.");
         }
 
         ImGui.Separator();
-
         if (ImGui.Button("Close"))
             this.IsOpen = false;
     }
 
-    private static void OpenFolder(string path)
+    private static string Describe(IPlayerState player) => $"{player.CharacterName} on {player.HomeWorld.Value.Name}";
+
+    private static bool DrawMainCharacter(CharacterSyncConfig settings, IPlayerState player)
+    {
+        var dirty = false;
+        if (ImGui.Button("Set save data to current character"))
+        {
+            settings.Cid = player.ContentId;
+            settings.SetName = Describe(player);
+            dirty = true;
+        }
+
+        if (settings.Cid == 0)
+        {
+            ImGui.Text("No main character is chosen yet.");
+            ImGui.Text("Press the button above while logged in on the character whose save data everyone should use.");
+            return dirty;
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Clear main character"))
+        {
+            settings.Cid = 0;
+            settings.SetName = string.Empty;
+            return true;
+        }
+
+        ImGui.TextWrapped($"Currently set to {settings.SetName} (FFXIV_CHR{settings.Cid:X16})");
+        return dirty;
+    }
+
+    private static bool DrawBackups(CharacterSyncConfig settings)
+    {
+        var dirty = false;
+        ImGui.Text("Backups to keep:");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(150);
+        if (ImGui.InputInt("##backupCount", ref settings.BackupCount, 1, 10))
+        {
+            if (settings.BackupCount < 1)
+                settings.BackupCount = 1;
+            dirty = true;
+        }
+
+        if (ImGui.Button("Open Backups Folder"))
+            ShowFolder(CharacterSyncPlugin.BackupsFolder);
+
+        var legacy = CharacterSyncPlugin.LegacyBackupsFolder;
+        if (Directory.Exists(legacy))
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("Open old plugin's backups"))
+                ShowFolder(legacy);
+        }
+
+        return dirty;
+    }
+
+    /// <summary>Opens a folder in Explorer, creating it first when missing (a no-op for one that exists). Never throws.</summary>
+    private static void ShowFolder(string folder)
     {
         try
         {
-            Directory.CreateDirectory(path);
-            Dalamud.Utility.Util.OpenLink(path);
+            Directory.CreateDirectory(folder);
+            Dalamud.Utility.Util.OpenLink(folder);
         }
-        catch (Exception e)
+        catch (Exception ex)
         {
-            Service.PluginLog.Error(e, "Failed to open {Path}.", path);
+            Service.Log.Error(ex, "Character Sync: could not open {Folder}.", folder);
         }
+    }
+
+    private void DrawHeader()
+    {
+        ImGui.PushTextWrapPos();
+        foreach (var line in Introduction)
+            ImGui.Text(line);
+        ImGui.Spacing();
+        ImGui.Text(this.app.Status);
+        ImGui.PopTextWrapPos();
+        ImGui.Separator();
     }
 }
