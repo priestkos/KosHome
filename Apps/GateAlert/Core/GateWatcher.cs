@@ -129,12 +129,16 @@ public sealed class GateWatcher : IDisposable
         if (this.configuration.ShowMapLink)
             this.RefreshDirector(); // the chat line can beat the next poll; we are on the framework thread here
 
-        this.announcer.Announce(announcement, this.configuration, 1, this.tracker.RepeatTotal, this.MapLinkForAlert());
+        this.announcer.Announce(announcement, this.configuration, 1, this.tracker.RepeatTotal, this.MapLinkForAlert(announcement));
         this.AddHistory(announcement, wasTest: false);
     }
 
-    private SeString? MapLinkForAlert() =>
-        this.configuration.ShowMapLink && this.MapPoint is { } point ? GateDirectorReader.ChatLink(point) : null;
+    /// <summary>
+    /// The alert's map link (ShowMapLink only): the director's marker when it was read, else the GATE's fixed flag
+    /// from <see cref="GatePositions"/>, so a chat-only alert gets one too. Printed locally; nothing is sent.
+    /// </summary>
+    private SeString? MapLinkForAlert(GateAnnouncement announcement) =>
+        GatePositions.ForAlert(this.configuration.ShowMapLink, this.MapPoint, announcement) is { } point ? GateDirectorReader.ChatLink(point) : null;
 
     /// <summary>Framework thread only: one fresh read of the director, values copied, map point resolved.</summary>
     private GateDirectorSnapshot RefreshDirector()
@@ -238,7 +242,7 @@ public sealed class GateWatcher : IDisposable
 
         // A test prints once and leaves the real alert's dedup and reminder state alone.
         var announcement = new GateAnnouncement(name, where, GateCatalog.AttendantSender, "test");
-        this.announcer.Announce(announcement, this.configuration, 1, 1, this.MapLinkForAlert());
+        this.announcer.Announce(announcement, this.configuration, 1, 1, this.MapLinkForAlert(announcement));
         this.AddHistory(announcement, wasTest: true);
     }
 
@@ -274,7 +278,7 @@ public sealed class GateWatcher : IDisposable
                     out var announcement,
                     out var index,
                     out var total))
-                this.announcer.Announce(announcement, this.configuration, index, total, this.MapLinkForAlert());
+                this.announcer.Announce(announcement, this.configuration, index, total, this.MapLinkForAlert(announcement));
         }
         catch (Exception ex)
         {
