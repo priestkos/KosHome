@@ -100,6 +100,7 @@ public sealed class MainWindow : Window
         plugin.UseTemplate(t, () =>
         {
             d.Text = d.Text.Length == 0 ? r.Text : d.Text.TrimEnd() + " " + r.Text;
+            plugin.TellNames.Inserted(d, t.Body, plugin.LastTellSender); // same frame as the resolve above
             return true;
         });
         IsOpen = true;
@@ -459,6 +460,14 @@ public sealed class MainWindow : Window
         }
         else if (parts.SendButton && split is not null && prefix is not null)
         {
+            // Q14-4: a template named your last tell partner, but this draft now goes to someone else. Warn only.
+            if (plugin.TellNames.Warning(d, plugin.LastTellSender) is { } nameWarning)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
+                ImGui.TextWrapped(nameWarning);
+                ImGui.PopStyleColor();
+            }
+
             var blocked = split.Chunks.Count == 0 || split.Problems.Count > 0 || !plugin.LoggedIn;
             using (ImRaii.Disabled(blocked))
             {
@@ -562,7 +571,7 @@ public sealed class MainWindow : Window
 
     private void Send(Draft d)
     {
-        plugin.Post(d.Text, d.Channel, d.TellTarget, d.WrapOoc);
+        if (plugin.Post(d.Text, d.Channel, d.TellTarget, d.WrapOoc)) plugin.TellNames.Sent(d);
     }
 
     private static string TemplateName(string text)
@@ -909,7 +918,7 @@ public sealed class MainWindow : Window
             "A half-sent or altered scene post is worse than none; spacing keeps you clear of chat spam.");
         Section("Step mode", "One chunk per press: Send next in the window, or /quill next from a hotbar macro. If a chunk fails or you Stop, the chunk row offers Resend for each one that did not go out.",
             "Lets you pause mid-post when someone interrupts the scene.");
-        Section("Templates", "{me} {target} {tell} (and …first), {tellname} (no world), {?word} asks you, {a|b|c} picks one and avoids last time's pick. Search ranks pinned, then name matches, then recently and often used.",
+        Section("Templates", "{me} {target} {tell} (and …first), {tellname} (no world; a yellow line warns if the draft then goes to someone else), {?word} asks you, {a|b|c} picks one and avoids last time's pick. Search ranks pinned, then name matches, then recently and often used.",
             "Reused lines stop reading canned, and the ones you use most float up.");
         Section("Spell check", "English word list (dwyl/english-words, public domain), one-edit suggestions, your own dictionary. Capitalised words mid-sentence are taken as names and skipped; Japanese is not checked.",
             "Basic by design: it catches typos, not grammar.");

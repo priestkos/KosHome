@@ -39,8 +39,9 @@ public sealed class Plugin : IKosApp
     /// </summary>
     private string? pendingCopy;
 
-    /// <summary>Favourite "opens soon" alerts: checked at most once a second, and only while alerts are on.</summary>
-    private readonly AlertPlanner alertPlanner = new();
+    /// <summary>Favourite "opens soon" alerts: checked at most once a second, and only while alerts are on. Remembers
+    /// alerted sessions in the saved config, so a restart inside the warning window does not repeat one.</summary>
+    private readonly AlertPlanner alertPlanner;
 
     /// <summary>The World sheet, read once on first use.</summary>
     private WorldBook? worldBook;
@@ -49,6 +50,7 @@ public sealed class Plugin : IKosApp
     {
         configuration = AppConfig.Load<Configuration>(PluginInterface, "VenueLedger");
         configuration.Normalize();
+        alertPlanner = new AlertPlanner(configuration.AlertedSessions);
 
         mainWindow = new MainWindow(configuration, SaveConfig, QueueCopy, ExportToFile, Worlds, CurrentWorldName);
         windowSystem.AddWindow(mainWindow);
@@ -111,6 +113,7 @@ public sealed class Plugin : IKosApp
             var due = alertPlanner.Check(configuration.Venues, now, configuration.AlertMinutes, configuration.BoardZone,
                 configuration.Use24Hour);
             foreach (var alert in due) ShowAlert(alert);
+            if (alertPlanner.Changed) SaveConfig(); // at most once per alert and once per opening, never per frame
         }
         catch (Exception ex)
         {

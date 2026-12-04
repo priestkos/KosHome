@@ -33,6 +33,46 @@ public sealed class TellPartners(int max = TellPartners.DefaultMax)
     }
 }
 
+/// <summary>
+/// Which last-tell partner a template put into each draft, so the window can warn when that draft would go to someone
+/// else: a newer tell moved Reply, or the Tell target is a different person. It only warns; sending is unchanged.
+/// Session only (never saved): forgotten when the draft is sent or emptied, and on logout.
+/// </summary>
+public sealed class TemplateTellNames
+{
+    private readonly Dictionary<Draft, string> named = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A template was inserted into the draft; remembers the tell partner when the body named them.</summary>
+    public void Inserted(Draft d, string templateBody, string tellAtInsert)
+    {
+        if (Templates.UsesTell(templateBody) && tellAtInsert.Trim().Length > 0) named[d] = tellAtInsert.Trim();
+    }
+
+    public void Sent(Draft d) => named.Remove(d);
+
+    public void Clear() => named.Clear();
+
+    /// <summary>The warning to show for this draft, or null. lastTellSender is who Reply would go to right now.</summary>
+    public string? Warning(Draft d, string lastTellSender)
+    {
+        if (!named.TryGetValue(d, out var who)) return null;
+        if (d.Text.Trim().Length == 0)
+        {
+            named.Remove(d); // the template text is gone, so is the name
+            return null;
+        }
+
+        var recipient = (d.Channel switch
+        {
+            Channel.Reply => lastTellSender,
+            Channel.Tell => d.TellTarget,
+            _ => "", // Say and Party have no single recipient to mix up
+        } ?? "").Trim();
+        if (recipient.Length == 0 || recipient.Equals(who, StringComparison.OrdinalIgnoreCase)) return null;
+        return $"Check the name: a template put {Templates.NameOnly(who)} (your last tell then) into this draft, but it will go to {recipient}.";
+    }
+}
+
 /// <summary>Per-character overrides (keyed by content id). Null continuation = use the global one.</summary>
 public sealed class CharacterDefaults
 {

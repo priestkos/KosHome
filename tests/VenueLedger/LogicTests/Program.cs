@@ -61,6 +61,7 @@ internal static partial class Program
         ExportSystemZone();
         DeleteConfirmation();
         NextTwelveHoursBoundary();
+        AlertsSurviveRestart();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0

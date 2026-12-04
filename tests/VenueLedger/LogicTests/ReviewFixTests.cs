@@ -189,4 +189,46 @@ internal static partial class Program
                 "America/New_York", springForward),
             "One", "spring forward: 13:00 EDT (12 real hours after 00:00 EST) is kept, 13:01 is not");
     }
+
+    // ------------------------------------------------------------------ VL-R3 (user decision 2026-12-04: "Fix it")
+
+    private static void AlertsSurviveRestart()
+    {
+        Section("alerts: a restart inside the warning window does not repeat");
+
+        var fav = FavJst("Jade", "20:30");
+        var venues = new List<Venue> { fav };
+        var config = new Configuration();
+
+        var first = new AlertPlanner(config.AlertedSessions);
+        Eq(first.Check(venues, Jst(2026, 10, 27, 20, 15), 15, "", true).Count, 1, "first planner alerts at 15 min");
+        Ok(first.Changed, "a fired alert marks the saved list changed, so the plugin saves it");
+
+        // App switched off and on (or the game restarted): a new planner over the same saved list.
+        var restarted = new AlertPlanner(config.AlertedSessions);
+        Eq(restarted.Check(venues, Jst(2026, 10, 27, 20, 17), 15, "", true).Count, 0,
+            "a restarted planner does not repeat a session already alerted");
+        Ok(!restarted.Changed, "nothing new fired or expired: no save");
+
+        Eq(restarted.Check(venues, Jst(2026, 10, 28, 20, 20), 15, "", true).Count, 1, "the next day's session still alerts");
+        Eq(config.AlertedSessions.Count, 1, "the opened session's key was dropped, only the new one is kept");
+
+        // Edited opening time = a different session: it alerts.
+        fav.OpenTime = "20:40";
+        Eq(new AlertPlanner(config.AlertedSessions).Check(venues, Jst(2026, 10, 28, 20, 30), 15, "", true).Count, 1,
+            "a venue whose opening time was edited alerts for the new time");
+
+        // An old config has no list; Normalize gives an empty one.
+        var old = new Configuration { AlertedSessions = null! };
+        old.Normalize();
+        Ok(old.AlertedSessions is { Count: 0 }, "a config saved before this fix loads with an empty alerted list");
+
+        // A hand-edited list with junk never throws and never blocks a real alert.
+        var junk = new Configuration();
+        junk.AlertedSessions["garbage"] = 0;
+        junk.AlertedSessions[fav.Id + "|nonsense"] = long.MaxValue;
+        Eq(new AlertPlanner(junk.AlertedSessions).Check(venues, Jst(2026, 10, 29, 20, 30), 15, "", true).Count, 1,
+            "junk keys in the saved list do not block a real alert");
+        Ok(!junk.AlertedSessions.ContainsKey("garbage"), "an expired junk key is dropped");
+    }
 }

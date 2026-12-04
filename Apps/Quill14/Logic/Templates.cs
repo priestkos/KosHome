@@ -88,6 +88,10 @@ public static partial class Templates
         }
     }
 
+    /// <summary>True when the body uses {tell}, {tellfirst} or {tellname}: the person who last sent you a tell.</summary>
+    public static bool UsesTell(string body) =>
+        Token().Matches(body).Any(m => m.Groups[1].Value.ToLowerInvariant() is "tell" or "tellfirst" or "tellname");
+
     /// <summary>"Ann Lee@World" → "Ann Lee".</summary>
     public static string NameOnly(string name)
     {

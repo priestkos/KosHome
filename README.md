@@ -47,8 +47,8 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head: separate heights for you (and you mounted), other players and NPCs; pick who it applies to (you, party, alliance, friends, other players, NPCs, optionally not your minion); settings per character if you want them. |
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
-| Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending; a recent-tells picker, undo, plain quotes and a per-chunk timeline with resend. |
-| VenueLedger | Every venue you know, on one clock. Favourites can alert you a set number of minutes before they open (off until you turn it on; a toast and/or a line in your own chat, nothing is sent). Pick a venue's world from the game's public worlds, with a warning when it is on another data centre than yours. Import this app's own Export text, or listing lines like `Fri 9pm-1am EST`, through a preview that adds nothing and overwrites nothing until you tick it; zones that read more than one way (CST, MST, IST, BST, GMT, AEST) are refused, not guessed. Filter by open now, next 12 hours, favourites or tag; undo the last delete. Apartments and FC rooms are kept in the address and the export, but apartments get no Lifestream command, because Lifestream's help documents only district, ward and plot. |
+| Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending; a recent-tells picker, undo, plain quotes and a per-chunk timeline with resend. A yellow line above Send warns when a template put your last tell partner's name into a draft that will now go to someone else (a newer tell moved Reply, or the Tell is to another person); it only warns. |
+| VenueLedger | Every venue you know, on one clock. Favourites can alert you a set number of minutes before they open (off until you turn it on; a toast and/or a line in your own chat, nothing is sent). Each opening alerts once, even if you switch the app off and on or restart the game inside the warning time. Pick a venue's world from the game's public worlds, with a warning when it is on another data centre than yours. Import this app's own Export text, or listing lines like `Fri 9pm-1am EST`, through a preview that adds nothing and overwrites nothing until you tick it; zones that read more than one way (CST, MST, IST, BST, GMT, AEST) are refused, not guessed. Filter by open now, next 12 hours, favourites or tag; undo the last delete. Apartments and FC rooms are kept in the address and the export, but apartments get no Lifestream command, because Lifestream's help documents only district, ward and plot. |
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat (or as a Discord timestamp); an optional Eorzea time row; zones reorder by drag. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.
@@ -258,12 +258,12 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 ## Tests
 
 A host xUnit suite (75 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (150);
+defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (166);
 console checks for Character Sync (72), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
 checks, per-mod backups and restore, foreign folders left alone, links refused, resumable restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
 FrontlineAdvisor (185), GateAlert (196), KeyLock (65),
 Nameplate Offset (113), Ocean Fishing (162: the schedule against route.py for 301 departures per ship, card timing,
-alarm, worth-boarding tags, fish tabs, spectral clock, layout), VenueLedger (530), WorldClock14 (759,439) and
+alarm, worth-boarding tags, fish tabs, spectral clock, layout), VenueLedger (540), WorldClock14 (759,439) and
 Aetherpath (logic and maths). All fourteen run in CI before the build.
 
 ```

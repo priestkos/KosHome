@@ -35,6 +35,12 @@ public sealed class Configuration : IPluginConfiguration
 
     public AlertChannel AlertChannel { get; set; } = AlertChannel.Toast;
 
+    /// <summary>
+    /// Sessions already alerted ("venueId|opening UtcTicks" → opening UtcTicks), so a restart inside the warning window
+    /// does not alert again. Entries are dropped once their session opens; older configs load with an empty list.
+    /// </summary>
+    public Dictionary<string, long> AlertedSessions { get; set; } = new(StringComparer.Ordinal);
+
     /// <summary>Repairs anything a hand-edited config file could break. Runs once at load.</summary>
     public void Normalize()
     {
@@ -94,6 +100,7 @@ public sealed class Configuration : IPluginConfiguration
         NewVenueZone ??= string.Empty;
 
         AlertMinutes = AlertPlanner.ClampLead(AlertMinutes);
+        AlertedSessions ??= new Dictionary<string, long>(StringComparer.Ordinal); // the alert planner holds this instance
         if (!Enum.IsDefined(AlertChannel)) AlertChannel = AlertChannel.Toast;
     }
 

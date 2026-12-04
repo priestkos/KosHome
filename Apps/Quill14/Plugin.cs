@@ -41,6 +41,9 @@ public sealed class Plugin : IKosApp
     private PostTimeline? timeline; // the current (or last unfinished) post, chunk by chunk; session only
     private bool resending, stepPost;
     private readonly TellPartners partners = new();
+
+    /// <summary>Q14-4: which last-tell partner a template named in each draft (session only), for the window's warning.</summary>
+    public TemplateTellNames TellNames { get; } = new();
     private readonly Debouncer autosave = new(2000);
     private bool probeRequested;
     private string lastTellRaw = "";
@@ -315,6 +318,7 @@ public sealed class Plugin : IKosApp
         timeline = null; // never resend one character's post from the next one
         LastTellSender = "";
         partners.Clear();
+        TellNames.Clear();
     }
 
     private void OnUpdate(IFramework _)
