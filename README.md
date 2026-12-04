@@ -296,6 +296,16 @@ powershell -File tests/run-all.ps1    # 14 test projects
   The backup-folder picker (Dalamud's file dialog) is not tried in game.
 - The no-network test scans KosHome.dll only, not the bundled Penumbra API library.
 
+## Where three apps came from
+
+Kept so the originals can be checked for new features, or for fixes after a game update.
+
+| App | Original | Licence | Taken from | Look there when |
+|---|---|---|---|---|
+| Character Sync | [Dalamud.CharacterSync](https://github.com/goaaats/Dalamud.CharacterSync) by goaaats, continued in the forks [reiichi001](https://github.com/reiichi001/Dalamud.CharacterSync) and [Xpahtalo](https://github.com/Xpahtalo/Dalamud.CharacterSync) (the active one) | none stated | code adapted from priestkos's fixed fork of Xpahtalo's `2a9f15e` (2.1.1.2) | a patch moves `FileInterface.OpenFile` or changes which `.DAT` files hold what; Xpahtalo's Dec 2026 hotfix commits (`e756d24`..`9c284d5`) are already covered here |
+| DataCompressor | [AetherPress](https://github.com/ShaalaXIV/AetherPress) by ShaalaXIV | MIT | rewritten from AetherPress 1.3.8 (`9bb22cf`); no code used | Penumbra's API or texture formats change, or AetherPress adds a feature |
+| Ocean Fishing | [DistantSeas](https://github.com/NotNite/DistantSeas) by NotNite | AGPL-3.0 | written from scratch on the user's own route data; no code used | a patch adds routes, fish or spots, or changes the boat's game state |
+
 ## Not planned for now
 
 Considered on 2026-12-03 and left out on purpose; each would widen what KosHome does in the game:
