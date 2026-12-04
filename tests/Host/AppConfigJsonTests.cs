@@ -219,4 +219,82 @@ public class AppConfigJsonTests
         Assert.Equal(["IST", "JST", "UTC", "ET", "JST"], c.Zones.Select(z => z.Label));
         Assert.False(c.Zones[^1].Enabled);
     }
+    // ---- Quill14 per-character settings (added after v1.0.0.5): older files must load and behave as before ----
+
+    // Saved by KosHome before PerCharacter/StepEcho existed (KosHome type names, no new fields).
+    private const string KosQuillBeforePerCharacter = """
+        {
+          "$type": "KosHome.Apps.Quill14.Configuration, KosHome",
+          "Version": 1,
+          "Drafts": [ { "$type": "KosHome.Apps.Quill14.Draft, KosHome", "Name": "Scene 2", "Text": "Hello", "Channel": 0 } ],
+          "Continuation": " (more)",
+          "SpacingMs": 3000
+        }
+        """;
+
+    [Theory]
+    [InlineData("standalone")]
+    [InlineData("koshome")]
+    public void Quill14ConfigFromBeforePerCharacterKeepsOldBehaviour(string which)
+    {
+        var json = which == "standalone" ? OldQuill : KosQuillBeforePerCharacter;
+        var c = AppConfigJson.Deserialize<Quill.Configuration>(json, "Quill14")!;
+        c.Normalize();
+
+        Assert.NotNull(c.PerCharacter);
+        Assert.Empty(c.PerCharacter);
+        Assert.False(c.StepEcho);
+        var global = which == "standalone" ? " (c)" : " (more)";
+        Assert.Equal(global, c.Continuation);
+        // Every character falls back to the one global marker, and new drafts start without whole-post OOC.
+        Assert.Equal(global, Quill.CharacterPrefs.Continuation(c.PerCharacter, 123456789UL, c.Continuation));
+        Assert.False(Quill.CharacterPrefs.NewDraft(c.PerCharacter, 123456789UL, "New").WrapOoc);
+        Assert.Equal(which == "standalone" ? "Scene 9" : "Scene 2", Assert.Single(c.Drafts).Name);
+    }
+
+    [Fact]
+    public void Quill14PerCharacterNullOrNullEntriesAreCleanedUp()
+    {
+        const string json = """
+            {
+              "$type": "KosHome.Apps.Quill14.Configuration, KosHome",
+              "PerCharacter": {
+                "$type": "System.Collections.Generic.Dictionary`2[[System.UInt64, System.Private.CoreLib],[KosHome.Apps.Quill14.CharacterDefaults, KosHome]], System.Private.CoreLib",
+                "1": null,
+                "2": { "$type": "KosHome.Apps.Quill14.CharacterDefaults, KosHome", "Continuation": " (2)", "WrapOoc": true }
+              }
+            }
+            """;
+        var c = AppConfigJson.Deserialize<Quill.Configuration>(json, "Quill14")!;
+        c.Normalize();
+        Assert.Equal([2UL], c.PerCharacter.Keys);
+        Assert.Equal(" (2)", Quill.CharacterPrefs.Continuation(c.PerCharacter, 2UL, c.Continuation));
+        Assert.True(Quill.CharacterPrefs.NewDraft(c.PerCharacter, 2UL, "New").WrapOoc);
+        Assert.Equal(c.Continuation, Quill.CharacterPrefs.Continuation(c.PerCharacter, 1UL, c.Continuation));
+
+        var nulled = AppConfigJson.Deserialize<Quill.Configuration>(
+            """{ "$type": "KosHome.Apps.Quill14.Configuration, KosHome", "PerCharacter": null }""", "Quill14")!;
+        nulled.Normalize();
+        Assert.NotNull(nulled.PerCharacter);
+    }
+
+    /// <summary>This machine's real standalone Quill14 file, read in place (values never printed or copied). No-op elsewhere.</summary>
+    [Fact]
+    public void LocalOldQuill14ConfigGetsEmptyPerCharacterDefaults()
+    {
+        var appData = Environment.GetEnvironmentVariable("APPDATA");
+        var path = appData is null ? null : Path.Combine(appData, "XIVLauncher", "pluginConfigs", "Quill14.json");
+        if (path is null || !File.Exists(path))
+            return;
+        var text = File.ReadAllText(path);
+        var c = AppConfigJson.Deserialize<Quill.Configuration>(text, "Quill14")!;
+        var drafts = c.Drafts.Count;
+        var templates = c.Templates.Count;
+        c.Normalize();
+        Assert.NotNull(c.PerCharacter);
+        if (!text.Contains("\"PerCharacter\"", StringComparison.Ordinal))
+            Assert.Empty(c.PerCharacter);
+        Assert.Equal(templates, c.Templates.Count);
+        Assert.Equal(Math.Max(1, drafts), c.Drafts.Count);
+    }
 }
