@@ -560,7 +560,9 @@ public sealed class MainWindow : Window, IDisposable
 
                 CommitEdit();
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(venue.Kind == PropertyKind.Apartment ? "Apartment number. 0 means unknown." : "FC room number. 0 means unknown.");
+                    ImGui.SetTooltip(venue.Kind == PropertyKind.Apartment
+                        ? "Apartment number. 0 means unknown. The travel command needs 1-99: Lifestream reads two digits."
+                        : "FC room number. 0 means unknown.");
             }
 
             if (venue.Kind == PropertyKind.Apartment)
@@ -577,7 +579,7 @@ public sealed class MainWindow : Window, IDisposable
             }
 
             ImGui.TextDisabled(venue.Kind == PropertyKind.Apartment
-                ? "Apartments get no travel command: Lifestream's help documents only district, ward and plot."
+                ? "The address is optional - district, ward and apartment number (1-99) build the travel command."
                 : "The address is optional - district, ward and plot build the travel command.");
 
             var warning = worlds().DataCentreWarning(venue.World, currentWorld());
@@ -836,7 +838,7 @@ public sealed class MainWindow : Window, IDisposable
         if (ImGui.IsItemHovered())
         {
             ImGui.SetTooltip(command is null
-                ? "Copies the location text. Add district, ward and plot for a /li command."
+                ? "Copies the location text. Add district, ward and plot (or apartment number) for a /li command."
                 : "Paste into chat: Lifestream teleports there.");
         }
 

@@ -63,6 +63,7 @@ internal static partial class Program
         NextTwelveHoursBoundary();
         AlertsSurviveRestart();
         ChinaTaiwanLabels();
+        ApartmentTravel();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0
