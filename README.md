@@ -43,7 +43,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | DataCompressor | Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
-| Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. Optional, off by default: also alert from the game's own GATE state (any client language), and a map link in the alert that flags the GATE; both untested in a live client. |
+| Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. Optional, off by default: also alert from the game's own GATE state (any client language), and a map link in the alert that flags the GATE — from the game's own marker when it is read, otherwise from a fixed position for that GATE (every GATE except Cliffhanger in Round Square; for Cliffhanger, English client only); both untested in a live client. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head: separate heights for you (and you mounted), other players and NPCs; pick who it applies to (you, party, alliance, friends, other players, NPCs, optionally not your minion); settings per character if you want them. |
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
@@ -106,6 +106,10 @@ never acts for you.
   `Apps/OceanFishing/Data/ocean-fishing.json` holds item ids only. It is generated outside this repo from the
   ocean-fishing project's data (the community Ocean Fishing Spreadsheet, Teamcraft bite times, the legacy tracker) and
   the ids of the game's own sheets, Patch 7.5's Thavnairian coast included.
+  Hooksets for 36 Patch 7.5 fish rows and Great Grandmarlin's mooch bite time were added only where the community
+  spreadsheet and Teamcraft's catch records agree. Gaps that remain: 4 fish rows have no hookset (Darpana and Pliosaurus,
+  where the two sources disagree; Frolicsome Fish and Manasvin, with too few Teamcraft samples), and 6 Indigo mooch fish
+  have no bite time (Gladius, Aetheric Seadragon, Roguesaurus, Elder Dinichthys, Trollfish, Placodus: the sources differ).
 - **Settings** also hold the overlay's opacity, *Dock to the right edge*, a preview of the card or a sample boat overlay
   for placing it (not saved), the *new* marking, the next-stop preview, and an experimental *intuition chain progress*
   ("2/3" next to each need, from the voyage's catch table; off by default, unverified).
