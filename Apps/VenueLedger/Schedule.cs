@@ -54,8 +54,8 @@ public static class ZoneBook
         ["Asia/Singapore"] = "SGT",
         ["Asia/Manila"] = "PHT",
         ["Asia/Hong_Kong"] = "HKT",
-        ["Asia/Shanghai"] = "CST",
-        ["Asia/Taipei"] = "CST",
+        ["Asia/Shanghai"] = "China",
+        ["Asia/Taipei"] = "Taiwan",
         ["Asia/Seoul"] = "KST",
         ["Asia/Tokyo"] = "JST",
         ["Australia/Perth"] = "AWST",
@@ -229,7 +229,7 @@ public static class ZoneBook
     }
 
     /// <summary>
-    /// The IANA id a label from this table names, or null when it names several (CET, BST, AEST, CST) or none.
+    /// The IANA id a label from this table names, or null when it names several (CET, BST, AEST) or none.
     /// A full IANA id ("Europe/Berlin") resolves to itself. Used to read this app's own export back.
     /// </summary>
     public static string? FromLabel(string? label)

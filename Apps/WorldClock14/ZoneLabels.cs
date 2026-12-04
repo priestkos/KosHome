@@ -52,7 +52,7 @@ public static class ZoneLabels
         ["CST"] = new[]
         {
             new Meaning("US Central", TimeZoneEntry.Iana("CST", "America/Chicago")),
-            new Meaning("China", TimeZoneEntry.Iana("CST", "Asia/Shanghai")),
+            new Meaning("China", TimeZoneEntry.Iana("China", "Asia/Shanghai")),
             new Meaning("Cuba", TimeZoneEntry.Iana("CST", "America/Havana")),
         },
         ["MST"] = new[]

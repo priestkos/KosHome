@@ -525,7 +525,7 @@ internal static class ListingReader
     /// <summary>Abbreviations refused, with the readings that make them ambiguous.</summary>
     private static readonly Dictionary<string, string> Ambiguous = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["CST"] = "US Central or China Standard Time - write CT or America/Chicago",
+        ["CST"] = "US Central or China Standard Time - write CT or America/Chicago (US), Asia/Shanghai (China)",
         ["CDT"] = "US Central or Cuba Daylight Time - write CT or America/Chicago",
         ["MST"] = "Denver (which changes clocks) or Arizona (which does not) - write MT or America/Phoenix",
         ["IST"] = "India, Ireland or Israel - write Asia/Kolkata, Europe/Dublin or Asia/Jerusalem",

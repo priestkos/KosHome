@@ -231,4 +231,20 @@ internal static partial class Program
             "junk keys in the saved list do not block a real alert");
         Ok(!junk.AlertedSessions.ContainsKey("garbage"), "an expired junk key is dropped");
     }
+
+    // ------------------------------------------------------------------ CST label (user, 2026-12-04: rename it)
+
+    private static void ChinaTaiwanLabels()
+    {
+        Section("labels: China and Taiwan, not the ambiguous CST");
+
+        var at = new DateTimeOffset(2026, 10, 28, 12, 0, 0, TimeSpan.Zero);
+        Eq(ZoneBook.Label(ZoneBook.Resolve("Asia/Shanghai"), at), "China", "Shanghai shows as China");
+        Eq(ZoneBook.Label(ZoneBook.Resolve("Asia/Taipei"), at), "Taiwan", "Taipei shows as Taiwan");
+        Eq(ZoneBook.Label(ZoneBook.Resolve("America/Chicago"), at), "CT", "US Central still shows as CT");
+        Eq(ZoneBook.FromLabel("China"), "Asia/Shanghai", "an export's China label reads back as Shanghai");
+        Eq(ZoneBook.FromLabel("Taiwan"), "Asia/Taipei", "an export's Taiwan label reads back as Taipei");
+        Eq(ZoneBook.FromLabel("CST"), (string?)null, "CST still names no single zone");
+        Ok(ZoneBook.LabelRoundTrips(ZoneBook.Resolve("Asia/Shanghai"), at), "the China label round-trips");
+    }
 }

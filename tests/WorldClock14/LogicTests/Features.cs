@@ -111,7 +111,8 @@ internal static partial class Program
 
         var withChina = Defaults.CreateZones();
         withChina.Add(Defaults.FromPreset(Defaults.Presets().Single(p => p.Id == "Asia/Shanghai")));
-        Check("the user's own CST label (China preset) is used", Conv("8pm CST", Morning, zones: withChina), "2026-10-07 12:00");
+        Check("the China preset's label is understood", Conv("8pm China", Morning, zones: withChina), "2026-10-07 12:00");
+        Assert("CST stays refused even with the China preset added", Conv("8pm CST", Morning, zones: withChina).StartsWith("error: ", StringComparison.Ordinal));
 
         var twoHomes = new List<TimeZoneEntry> { TimeZoneEntry.Iana("Home", "Asia/Tokyo"), TimeZoneEntry.Iana("home", "Europe/London") };
         var homes = Conv("8pm Home", Morning, zones: twoHomes);

@@ -106,7 +106,7 @@ internal static partial class Program
         }
 
         var china = Defaults.Presets().Single(p => p.Id == "Asia/Shanghai");
-        Check("China preset retains its label", china.Label, "CST");
+        Check("China preset is labelled China, not the ambiguous CST", china.Label, "China");
         Assert("China preset remains an IANA zone", !china.IsFixed);
         var chinaZone = ZoneResolver.ResolveId(china.Id)!;
         Assert("China does not observe DST in 2026", !HasDaylightSavingIn2026(chinaZone));

@@ -32,7 +32,7 @@ public static class Defaults
         new ZonePreset("MSK", "Europe/Moscow"),
         new ZonePreset("JST", "Asia/Tokyo"),
         new ZonePreset("KST", "Asia/Seoul"),
-        new ZonePreset("CST", "Asia/Shanghai"),
+        new ZonePreset("China", "Asia/Shanghai"),
         new ZonePreset("HKT", "Asia/Hong_Kong"),
         new ZonePreset("SGT", "Asia/Singapore"),
         new ZonePreset("ICT", "Asia/Bangkok"),
