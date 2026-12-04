@@ -8,191 +8,175 @@ using Dalamud.Plugin.Services;
 using KosHome.Apps.CharacterSync.Config;
 using KosHome.Apps.CharacterSync.Interface;
 using FileInterface = FFXIVClientStructs.FFXIV.Client.System.File.FileInterface;
+using GameFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 using OpenFileMode = FFXIVClientStructs.FFXIV.Client.System.File.OpenFileMode;
 
 namespace KosHome.Apps.CharacterSync;
 
-/// <summary>Character Data Sync (goat and Franz, then X'pahtalo; fixed in priestkos/Dalamud.CharacterSync@688a696):
-/// every character loads the main character's hotbars, macros, keybinds and settings by redirecting the game's save-file
-/// opens to the main character's FFXIV_CHR folder.
-/// <para>The standalone plugin hooked only when loaded with the game. As an app it can start at any time, so the rule is
-/// "no character is logged in": once a character's files are loaded, redirecting would make the game save that
-/// character's data over the main character's files.</para></summary>
+/// <summary>Character Sync: every character loads the main character's hotbars, macros, keybinds and settings, because
+/// the game's opening of a save file is redirected to the main character's FFXIV_CHR folder.
+/// <para>Safety rule (<see cref="SyncRules.PlanStart"/>): the redirect is installed only when the app starts while no
+/// character is logged in. Started mid-game, it waits for the next game start, since the logged-in character's data
+/// would otherwise be saved over the main character's files.</para></summary>
 public sealed class CharacterSyncPlugin : IKosApp
 {
-    /// <summary>The old plugin's InternalName: config file name and the "old plugin still loaded" check.</summary>
+    /// <summary>The standalone plugin's internal name, kept as the app id: settings file, backup folder, window id.</summary>
     internal const string AppId = "Dalamud.CharacterSync";
-    private const string CommandName = "/csync";
 
-    // Once per game start: the app may be switched off and on, and each start at the title screen would copy again.
-    private static bool backedUpThisSession;
+    private const string ChatCommand = "/csync";
+    private const string StatusIdle = "Not syncing this session.";
+    private const string StatusActive = "Syncing is active this session.";
+    private const string StatusStartedLoggedIn =
+        "Not syncing this session: Character Sync started while a character was logged in. It starts with the next game start.";
+    private const string StatusHookFailed =
+        "Not syncing this session: the game's file loading could not be hooked (see /xllog).";
 
-    private readonly ConfigWindow configWindow;
-    private Hook<FileInterfaceOpenFileDelegate>? openFileHook;
+    // Per game process, not per app start: switching the app off and on at the title screen must not back up twice.
+    private static bool backupTakenThisProcess;
 
-    public CharacterSyncPlugin(IDalamudPluginInterface interf, IPluginLog logger)
+    private readonly ConfigWindow window;
+    private Hook<OpenFileFn>? openFileHook;
+
+    public CharacterSyncPlugin(IDalamudPluginInterface pluginInterface, IPluginLog log)
     {
-        interf.Create<Service>();
-        Service.PluginLog = logger;
-        Service.Configuration = AppConfig.Load<CharacterSyncConfig>(Service.Interface, AppId);
+        pluginInterface.Create<Service>();
+        Service.Log = log;
+        Service.Settings = AppConfig.Load<CharacterSyncConfig>(Service.PluginInterface, AppId);
 
-        this.configWindow = new ConfigWindow(this);
-        Service.CommandManager.AddHandler(CommandName, new CommandInfo(this.OnChatCommand)
+        this.window = new ConfigWindow(this);
+        Service.Commands.AddHandler(ChatCommand, new CommandInfo((_, _) => this.window.Toggle())
         {
-            HelpMessage = "Open the Character Sync configuration.",
+            HelpMessage = "Opens the Character Sync settings.",
             ShowInHelp = true,
         });
 
-        if (Service.ClientState.IsLoggedIn)
-        {
-            this.Status = "Not syncing this session: Character Sync started while a character was logged in. It starts with the next game start.";
-            if (Service.Configuration.IsEnabled && Service.Configuration.Cid != 0)
-            {
-                Service.NotificationManager.AddNotification(new Notification
-                {
-                    Content = "Character Sync started while you were logged in, so it is not syncing this session. It starts with your next game start.",
-                    MinimizedText = "Restart required!",
-                    Type = NotificationType.Warning,
-                    InitialDuration = TimeSpan.FromSeconds(60),
-                });
-            }
+        var settings = Service.Settings;
+        var plan = SyncRules.PlanStart(Service.Client.IsLoggedIn, settings.IsEnabled, settings.Cid, backupTakenThisProcess);
+        if (plan.WarnRestartNeeded)
+            Notify(NotificationType.Warning, "Restart required!",
+                   "Character Sync was started with a character logged in and stays off until the game is restarted.");
 
+        if (!plan.InstallHook)
+        {
+            this.Status = StatusStartedLoggedIn;
             return;
         }
 
-        if (!backedUpThisSession)
+        if (plan.RunBackup)
         {
-            backedUpThisSession = true;
-            this.AttemptBackup();
+            backupTakenThisProcess = true;
+            TakeBackup();
         }
 
-        this.EnableFunctionality();
+        this.InstallHook();
     }
 
-    // Must match FFXIVClientStructs' FileInterface.OpenFile exactly: byte OpenFile(FileInterface*, char* widePath, OpenFileMode).
-    private unsafe delegate byte FileInterfaceOpenFileDelegate(FileInterface* fileInterface, char* widePath, OpenFileMode mode);
+    // The exact shape of FFXIVClientStructs' FileInterface.OpenFile.
+    private unsafe delegate byte OpenFileFn(FileInterface* fileInterface, char* widePath, OpenFileMode mode);
 
-    /// <summary>Where this app keeps its backups: pluginConfigs/KosHome/Dalamud.CharacterSync/backups.</summary>
-    internal static string BackupDirectory => Path.Combine(Service.Interface.GetPluginConfigDirectory(), AppId, "backups");
+    /// <summary>This app's backups: pluginConfigs/KosHome/Dalamud.CharacterSync/backups.</summary>
+    internal static string BackupsFolder => Path.Combine(Service.PluginInterface.GetPluginConfigDirectory(), AppId, "backups");
 
-    /// <summary>Where the standalone plugin kept its backups; left in place, never pruned by the app.</summary>
-    internal static string OldBackupDirectory => Path.Combine(Service.Interface.ConfigFile.DirectoryName!, AppId, "backups");
+    /// <summary>The standalone plugin's backups (pluginConfigs/Dalamud.CharacterSync/backups). Only ever opened for
+    /// viewing; the app never writes, prunes or deletes there.</summary>
+    internal static string LegacyBackupsFolder => Path.Combine(Service.PluginInterface.ConfigFile.DirectoryName!, AppId, "backups");
 
-    /// <summary>Whether save files are being redirected this session, and why not; shown in the window.</summary>
-    internal string Status { get; private set; } = "Not syncing this session.";
+    /// <summary>One line for the window: is the redirect active this session, and if not, why.</summary>
+    internal string Status { get; private set; } = StatusIdle;
 
-    public bool MainOpen => this.configWindow.IsOpen;
+    public bool MainOpen => this.window.IsOpen;
 
-    public IReadOnlyList<IWindow> Windows => [this.configWindow];
+    public IReadOnlyList<IWindow> Windows => [this.window];
 
-    public void ToggleMain() => this.configWindow.Toggle();
+    public void ToggleMain() => this.window.Toggle();
 
-    public void OpenSettings() => this.configWindow.IsOpen = true;
+    public void OpenSettings() => this.window.IsOpen = true;
 
     public void Dispose()
     {
         this.openFileHook?.Dispose();
         this.openFileHook = null;
-        Service.CommandManager.RemoveHandler(CommandName);
+        Service.Commands.RemoveHandler(ChatCommand);
     }
 
-    private void OnChatCommand(string command, string arguments) => this.configWindow.Toggle();
-
-    private void AttemptBackup()
-    {
-        var xivFolderPath = string.Empty;
-        unsafe
+    private static void Notify(NotificationType type, string shortText, string text) =>
+        Service.Notifications.AddNotification(new Notification
         {
-            var framework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance();
-            if (framework is not null)
-                xivFolderPath = framework->UserPathString;
-        }
+            Type = type,
+            Content = text,
+            MinimizedText = shortText,
+            InitialDuration = TimeSpan.FromMinutes(1),
+        });
 
-        BackupRotation.Run(xivFolderPath, BackupDirectory, DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                           Service.Configuration.BackupCount, new PluginBackupLog());
+    private static unsafe void TakeBackup()
+    {
+        var framework = GameFramework.Instance();
+        var userFolder = framework is null ? string.Empty : framework->UserPathString;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        BackupRotation.Run(userFolder, BackupsFolder, now, Service.Settings.BackupCount, new DalamudBackupLog());
     }
 
-    private unsafe void EnableFunctionality()
+    private static bool IsShared(string datName) =>
+        SyncRules.FileFor(datName) is { } file && Service.Settings.Switch(file);
+
+    private unsafe void InstallHook()
     {
         try
         {
-            // Resolved by Dalamud's FFXIVClientStructs at game start, so it follows ClientStructs' signature
-            // instead of a private one that breaks whenever the calling code is recompiled.
-            var address = FileInterface.Addresses.OpenFile.Value;
-            if (address == 0)
-                throw new InvalidOperationException("FFXIVClientStructs could not resolve FileInterface.OpenFile.");
+            // Resolved by Dalamud's copy of ClientStructs at game start, so it tracks their signature for this game build.
+            var target = FileInterface.Addresses.OpenFile.Value;
+            if (target == 0)
+                throw new InvalidOperationException("FileInterface.OpenFile has no address in FFXIVClientStructs.");
 
-            Service.PluginLog.Verbose($"FileInterface.OpenFile @ {address:X}");
-            this.openFileHook = Service.Interop.HookFromAddress<FileInterfaceOpenFileDelegate>(address, this.OpenFileDetour);
+            Service.Log.Verbose($"Character Sync: hooking FileInterface.OpenFile at {target:X}");
+            this.openFileHook = Service.GameInterop.HookFromAddress<OpenFileFn>(target, this.OnOpenFile);
             this.openFileHook.Enable();
-            this.Status = "Syncing is active this session.";
+            this.Status = StatusActive;
         }
         catch (Exception ex)
         {
-            this.Status = "Not syncing this session: the game's file loading could not be hooked (see /xllog).";
-            Service.PluginLog.Error(ex, "Could not hook FileInterface.OpenFile, character data will not be synced.");
-            Service.NotificationManager.AddNotification(new Notification
-            {
-                Content = "Character Sync could not hook the game's file loading, so nothing will be synced this session. See /xllog for details.",
-                MinimizedText = "Sync unavailable",
-                Type = NotificationType.Error,
-                InitialDuration = TimeSpan.FromSeconds(60),
-            });
+            this.Status = StatusHookFailed;
+            Service.Log.Error(ex, "Character Sync: hooking FileInterface.OpenFile failed; no character data is synced this session.");
+            Notify(NotificationType.Error, "Sync unavailable",
+                   "Character Sync could not hook the game's file loading and syncs nothing this session. Details are in /xllog.");
         }
     }
 
-    private unsafe byte OpenFileDetour(FileInterface* fileInterface, char* widePath, OpenFileMode mode)
+    // Runs for every file the game opens: cheap checks first, no string until the path names an FFXIV_CHR folder, and
+    // nothing may escape (an exception here would reach the game).
+    private unsafe byte OnOpenFile(FileInterface* self, char* rawPath, OpenFileMode openMode)
     {
         try
         {
-            if (Service.Configuration.IsEnabled && Service.Configuration.Cid != 0 && widePath != null)
+            var settings = Service.Settings;
+            if (rawPath != null && settings.IsEnabled && settings.Cid != 0)
             {
-                var path = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(widePath);
-                if (SavePathRedirect.MightBeSaveFile(path) &&
-                    SavePathRedirect.TryRewrite(path.ToString(), Service.Configuration.Cid, PerformRewrite, out var newPath))
+                var pathView = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(rawPath);
+                if (SavePathRedirect.MightBeSaveFile(pathView)
+                    && SavePathRedirect.TryRewrite(new string(pathView), settings.Cid, IsShared, out var redirected))
                 {
-                    Service.PluginLog.Debug("REWRITE: " + newPath);
+                    Service.Log.Debug($"Character Sync: opening {redirected}");
 
-                    // The pinned string is null-terminated and stays valid for the whole original call.
-                    fixed (char* pNewPath = newPath)
-                    {
-                        return this.openFileHook!.Original(fileInterface, pNewPath, mode);
-                    }
+                    // A pinned .NET string ends in '\0' and cannot move until the original call returns.
+                    fixed (char* redirectedPtr = redirected)
+                        return this.openFileHook!.Original(self, redirectedPtr, openMode);
                 }
             }
         }
         catch (Exception ex)
         {
-            Service.PluginLog.Error(ex, "ERROR in OpenFileDetour");
+            Service.Log.Error(ex, "Character Sync: save-file redirect failed; the file opens unchanged.");
         }
 
-        return this.openFileHook!.Original(fileInterface, widePath, mode);
+        return this.openFileHook!.Original(self, rawPath, openMode);
     }
 
-    private static bool PerformRewrite(string datName)
+    private sealed class DalamudBackupLog : IBackupLog
     {
-        var c = Service.Configuration;
-        return datName switch
-        {
-            "HOTBAR.DAT" => c.SyncHotbars,
-            "MACRO.DAT" => c.SyncMacro,
-            "KEYBIND.DAT" => c.SyncKeybind,
-            "LOGFLTR.DAT" => c.SyncLogfilter,
-            "COMMON.DAT" => c.SyncCharSettings,
-            "CONTROL0.DAT" => c.SyncKeyboardSettings,
-            "CONTROL1.DAT" => c.SyncGamepadSettings,
-            "GS.DAT" => c.SyncCardSets,
-            "ADDON.DAT" => c.SyncHudLayout,
-            _ => false,
-        };
-    }
+        public void Info(string message) => Service.Log.Information(message);
 
-    private sealed class PluginBackupLog : IBackupLog
-    {
-        public void Info(string message) => Service.PluginLog.Information(message);
+        public void Warn(string message) => Service.Log.Warning(message);
 
-        public void Warn(string message) => Service.PluginLog.Warning(message);
-
-        public void Error(Exception? ex, string message) => Service.PluginLog.Error(ex, message);
+        public void Error(Exception? ex, string message) => Service.Log.Error(ex, message);
     }
 }

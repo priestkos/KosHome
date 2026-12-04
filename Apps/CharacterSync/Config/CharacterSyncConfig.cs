@@ -1,88 +1,57 @@
-using System.Diagnostics.CodeAnalysis;
-
 using Dalamud.Configuration;
 
-namespace KosHome.Apps.CharacterSync.Config
+namespace KosHome.Apps.CharacterSync.Config;
+
+/// <summary>Character Sync's settings. The class name, namespace and every public member name, type and default are
+/// a file format: saved settings (including the old standalone plugin's, mapped by AppConfigJson) must keep loading.
+/// Public fields so the window can bind them by reference.</summary>
+public class CharacterSyncConfig : IPluginConfiguration
 {
-    /// <summary>
-    /// Plugin configuration.
-    /// </summary>
-    [SuppressMessage("StyleCop.CSharp.OrderingRules", "SA1201:Elements should appear in the correct order", Justification = "Personal choice.")]
-    [SuppressMessage("StyleCop.CSharp.MaintainabilityRules", "SA1401:Fields should be private", Justification = "Easier ImGui ref usage.")]
-    public class CharacterSyncConfig : IPluginConfiguration
+    public int Version { get; set; } = 0;
+
+    /// <summary>Master switch for redirecting save files.</summary>
+    public bool IsEnabled = true;
+
+    // One switch per shared save file; SyncRules.Files says which .DAT each controls.
+    public bool SyncHotbars = true;
+    public bool SyncMacro = true;
+    public bool SyncKeybind = true;
+    public bool SyncLogfilter = true;
+    public bool SyncCharSettings = true;
+    public bool SyncKeyboardSettings = true;
+    public bool SyncGamepadSettings = true;
+    public bool SyncCardSets = true;
+
+    /// <summary>On by default: versions before the switch existed always shared the HUD layout.</summary>
+    public bool SyncHudLayout = true;
+
+    /// <summary>Content id of the main character (the hex after FFXIV_CHR in its folder name); 0 = none chosen.</summary>
+    public ulong Cid;
+
+    /// <summary>"Name on World" of the main character, for display only.</summary>
+    public string SetName = string.Empty;
+
+    /// <summary>How many finished backups to keep.</summary>
+    public int BackupCount = 7;
+
+    /// <summary>The switch field for one save file, by reference, for reading and for the window's checkboxes.</summary>
+    internal ref bool Switch(SyncedFile file)
     {
-        /// <inheritdoc/>
-        public int Version { get; set; } = 0;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether the plugin is enabled.
-        /// </summary>
-        public bool IsEnabled = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the HOTBAR.DAT file.
-        /// </summary>
-        public bool SyncHotbars = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the MACRO.DAT file.
-        /// </summary>
-        public bool SyncMacro = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the KEYBIND.DAT file.
-        /// </summary>
-        public bool SyncKeybind = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the LOGFLTR.DAT file.
-        /// </summary>
-        public bool SyncLogfilter = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the COMMON.DAT file.
-        /// </summary>
-        public bool SyncCharSettings = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the CONTROL0.DAT file.
-        /// </summary>
-        public bool SyncKeyboardSettings = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the CONTROL1.DAT file.
-        /// </summary>
-        public bool SyncGamepadSettings = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the GS.DAT file.
-        /// </summary>
-        public bool SyncCardSets = true;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether to sync the ADDON.DAT file (HUD layout).
-        /// Defaults to true because earlier versions always synced it.
-        /// </summary>
-        public bool SyncHudLayout = true;
-
-        /// <summary>
-        /// Gets or sets the Character ID, the value after CHR_*.
-        /// </summary>
-        public ulong Cid;
-
-        /// <summary>
-        /// Gets or sets the "set name".
-        /// </summary>
-        public string SetName = string.Empty;
-
-        /// <summary>
-        /// Gets or sets the number of backups to keep.
-        /// </summary>
-        public int BackupCount = 7;
-
-        /// <summary>
-        /// Save the configuration.
-        /// </summary>
-        public void Save() => AppConfig.Save(Service.Interface, CharacterSyncPlugin.AppId, this);
+        switch (file)
+        {
+            case SyncedFile.Hotbars: return ref this.SyncHotbars;
+            case SyncedFile.Macros: return ref this.SyncMacro;
+            case SyncedFile.Keybinds: return ref this.SyncKeybind;
+            case SyncedFile.ChatLogFilters: return ref this.SyncLogfilter;
+            case SyncedFile.CharacterSettings: return ref this.SyncCharSettings;
+            case SyncedFile.KeyboardSettings: return ref this.SyncKeyboardSettings;
+            case SyncedFile.GamepadSettings: return ref this.SyncGamepadSettings;
+            case SyncedFile.CardSets: return ref this.SyncCardSets;
+            case SyncedFile.HudLayout: return ref this.SyncHudLayout;
+            default: throw new ArgumentOutOfRangeException(nameof(file), file, null);
+        }
     }
+
+    /// <summary>Writes the settings to pluginConfigs/KosHome/Dalamud.CharacterSync.json.</summary>
+    public void Save() => AppConfig.Save(Service.PluginInterface, CharacterSyncPlugin.AppId, this);
 }

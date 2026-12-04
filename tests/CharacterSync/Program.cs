@@ -47,7 +47,48 @@ foreach (var root in roots)
 Check("not-a-save-file", !SavePathRedirect.TryRewrite("C:/game/sqpack/ffxiv/000000.win32.dat0", Main, all, out _), "rewrote a game file");
 Check("precheck-hit", SavePathRedirect.MightBeSaveFile($"x/{Alt}/HOTBAR.DAT"), "missed a save path");
 Check("precheck-miss", !SavePathRedirect.MightBeSaveFile("C:/game/sqpack/ffxiv/000000.win32.dat0"), "flagged a game file");
+// Pattern details the rewrite must keep: the last FFXIV_CHR wins, and everything up to the last "/" is replaced.
+Check("last-marker-wins", SavePathRedirect.TryRewrite("x/FFXIV_CHR1/FFXIV_CHR2/HOTBAR.DAT", Main, all, out var nested)
+      && nested == $"x/FFXIV_CHR1/{MainFolder}/HOTBAR.DAT", nested);
+Check("sub-folder-flattened", SavePathRedirect.TryRewrite("x/FFXIV_CHR1/sub/HOTBAR.DAT", Main, all, out var sub)
+      && sub == $"x/{MainFolder}/HOTBAR.DAT", sub);
 Check("main-to-main", SavePathRedirect.TryRewrite($"x/{MainFolder}/HOTBAR.DAT", Main, all, out var same) && same == $"x/{MainFolder}/HOTBAR.DAT", same);
+
+// ---- Per-file switches and start-up rules -----------------------------------------------------------------------
+var expectedFiles = new (string Dat, SyncedFile File, string Label)[]
+{
+    ("HOTBAR.DAT", SyncedFile.Hotbars, "Sync Hotbars"), ("MACRO.DAT", SyncedFile.Macros, "Sync Macros"),
+    ("KEYBIND.DAT", SyncedFile.Keybinds, "Sync Keybinds"), ("LOGFLTR.DAT", SyncedFile.ChatLogFilters, "Sync Chatlog Settings"),
+    ("COMMON.DAT", SyncedFile.CharacterSettings, "Sync Character Settings"), ("CONTROL0.DAT", SyncedFile.KeyboardSettings, "Sync Keyboard Settings"),
+    ("CONTROL1.DAT", SyncedFile.GamepadSettings, "Sync Gamepad Settings"), ("GS.DAT", SyncedFile.CardSets, "Sync Card Sets and Verminion Settings"),
+    ("ADDON.DAT", SyncedFile.HudLayout, "Sync HUD Layout (ADDON.DAT)"),
+};
+Check("switch-table-size", SyncRules.Files.Count == expectedFiles.Length, SyncRules.Files.Count.ToString());
+for (var i = 0; i < expectedFiles.Length; i++)
+{
+    var (dat, file, label) = expectedFiles[i];
+    Check($"switch-{dat}", SyncRules.FileFor(dat) == file, SyncRules.FileFor(dat)?.ToString() ?? "null");
+    Check($"switch-order-{dat}", i < SyncRules.Files.Count && SyncRules.Files[i] == (file, dat, label),
+          i < SyncRules.Files.Count ? SyncRules.Files[i].ToString() : "missing");
+}
+
+foreach (var dat in new[] { "ITEMODR.DAT", "ITEMFDR.DAT", "GEARSET.DAT", "UISAVE.DAT", "hotbar.dat", "HOTBAR.DAT.bak", "chat.log", "" })
+    Check($"switch-none-{dat}", SyncRules.FileFor(dat) is null, SyncRules.FileFor(dat)?.ToString() ?? "null");
+
+// Logged in: never hook, never back up, whatever else is set; warn only when syncing is otherwise set up.
+foreach (var enabled in new[] { true, false })
+foreach (var cid in new[] { 0UL, Main })
+foreach (var backedUp in new[] { true, false })
+{
+    var plan = SyncRules.PlanStart(true, enabled, cid, backedUp);
+    Check($"start-loggedin-{enabled}-{cid}-{backedUp}",
+          !plan.InstallHook && !plan.RunBackup && plan.WarnRestartNeeded == (enabled && cid != 0), plan.ToString());
+
+    // Logged out: always hook (enabling later must work without a restart of the app), back up once per process.
+    var outPlan = SyncRules.PlanStart(false, enabled, cid, backedUp);
+    Check($"start-loggedout-{enabled}-{cid}-{backedUp}",
+          outPlan.InstallHook && outPlan.RunBackup == !backedUp && !outPlan.WarnRestartNeeded, outPlan.ToString());
+}
 
 // ---- Backups -----------------------------------------------------------------------------------------------------
 var scratch = Path.Combine(Path.GetTempPath(), "kh-charsync-tests-" + Guid.NewGuid().ToString("N")[..8]);

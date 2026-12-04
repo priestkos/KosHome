@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace KosHome.Apps.CharacterSync;
 
-/// <summary>Where CharacterSync's log lines go. An interface so tests/CharacterSync runs the real backup code with no Dalamud.</summary>
+/// <summary>Log sink for the backup code, so tests/CharacterSync can run it without Dalamud.</summary>
 internal interface IBackupLog
 {
     void Info(string message);
@@ -12,70 +12,60 @@ internal interface IBackupLog
     void Error(Exception? ex, string message);
 }
 
-/// <summary>The once-per-game-start copy of every character's .DAT files, and the pruning of old copies. Pure file work:
-/// no Dalamud, no game. Rules: a failed or empty copy never counts as a backup and never costs an old one; old backups
-/// are pruned only after a new one is complete, down to exactly the newest <c>keep</c> (at least 1); a folder whose name
-/// is not a number was not made here and is never touched.</summary>
+/// <summary>Copies every character's .DAT files once per game start and prunes old copies. Pure file work.
+/// Guarantees: a failed or empty copy never counts as a backup and never costs an old one; pruning happens only after a
+/// new backup is complete and leaves exactly the newest <c>keep</c> (at least 1); a folder whose name is not a number
+/// was not made here and is left alone.</summary>
 internal static class BackupRotation
 {
     public const string PartialSuffix = ".partial";
 
-    /// <summary>Copies <paramref name="xivFolder"/>'s FFXIV_CHR*/*.DAT into <paramref name="backupRoot"/>/&lt;stamp&gt;,
-    /// then prunes. Returns the finished backup folder, or null when no backup was made.</summary>
+    /// <summary>Backs up <paramref name="xivFolder"/>'s FFXIV_CHR*/*.DAT into <paramref name="backupRoot"/>/&lt;stamp&gt;
+    /// and prunes. Returns the new backup folder, or null when none was made. Never throws.</summary>
     public static string? Run(string xivFolder, string backupRoot, long stamp, int keep, IBackupLog log)
     {
         try
         {
-            // Check the source before touching any existing backup, so a failed start never costs a backup.
+            // The source is checked first: a start with no game folder must leave every existing backup alone.
             if (string.IsNullOrEmpty(xivFolder) || !Directory.Exists(xivFolder))
             {
-                log.Error(null, $"Could not find XIV folder \"{xivFolder}\". No backup was made and no old backup was removed.");
+                log.Error(null, $"Game user folder \"{xivFolder}\" not found: no backup made, no old backup removed.");
                 return null;
             }
 
-            var root = Directory.CreateDirectory(backupRoot);
-            var name = stamp.ToString(CultureInfo.InvariantCulture);
-            var finalFolder = Path.Combine(root.FullName, name);
-            if (Directory.Exists(finalFolder))
+            var rootInfo = Directory.CreateDirectory(backupRoot);
+            var stampName = stamp.ToString(CultureInfo.InvariantCulture);
+            var target = Path.Combine(rootInfo.FullName, stampName);
+            if (Directory.Exists(target))
             {
-                log.Warn($"Backup {name} already exists, skipping this backup.");
+                log.Warn($"A backup named {stampName} is already there; this backup is skipped.");
                 return null;
             }
 
-            // Copy into "<stamp>.partial" and give it its final name only once every file is in,
-            // so an interrupted or failed copy is never counted as a backup.
-            var partialFolder = finalFolder + PartialSuffix;
-            var copied = 0;
+            // Files land in "<stamp>.partial" first; only a complete copy is renamed to "<stamp>".
+            var staging = target + PartialSuffix;
+            int fileCount;
             try
             {
-                foreach (var directory in new DirectoryInfo(xivFolder).GetDirectories("FFXIV_CHR*"))
-                {
-                    var characterFolder = Path.Combine(partialFolder, directory.Name);
-                    Directory.CreateDirectory(characterFolder);
-                    foreach (var file in directory.GetFiles("*.DAT"))
-                    {
-                        file.CopyTo(Path.Combine(characterFolder, file.Name), true);
-                        copied++;
-                    }
-                }
+                fileCount = CopySaveFiles(xivFolder, staging);
             }
             catch
             {
-                TryDeleteDirectory(partialFolder, log);
+                DeleteQuietly(staging, log);
                 throw;
             }
 
-            if (copied == 0)
+            if (fileCount == 0)
             {
-                TryDeleteDirectory(partialFolder, log);
-                log.Warn($"No character data files found in \"{xivFolder}\". No backup was made and no old backup was removed.");
+                DeleteQuietly(staging, log);
+                log.Warn($"\"{xivFolder}\" holds no character .DAT files: no backup made, no old backup removed.");
                 return null;
             }
 
-            Directory.Move(partialFolder, finalFolder);
-            log.Info($"Backup OK! {copied} files copied to {finalFolder}");
-            Prune(root, keep, log);
-            return finalFolder;
+            Directory.Move(staging, target);
+            log.Info($"Character data backed up: {fileCount} files in {target}");
+            Prune(rootInfo, keep, log);
+            return target;
         }
         catch (Exception ex)
         {
@@ -84,50 +74,67 @@ internal static class BackupRotation
         }
     }
 
-    /// <summary>Removes leftovers (".partial" folders, empty folders from older versions) and every finished backup but
-    /// the newest <paramref name="keep"/> (at least 1).</summary>
+    /// <summary>Deletes leftovers (".partial" folders, and empty folders older versions could leave) and all finished
+    /// backups except the newest <paramref name="keep"/> (at least 1).</summary>
     public static void Prune(DirectoryInfo backupRoot, int keep, IBackupLog log)
     {
-        keep = Math.Max(1, keep);
-        var backups = new List<(long Stamp, DirectoryInfo Folder)>();
+        var keepCount = keep < 1 ? 1 : keep;
+        var finished = new List<(long Stamp, DirectoryInfo Dir)>();
 
-        foreach (var folder in backupRoot.GetDirectories())
+        foreach (var dir in backupRoot.GetDirectories())
         {
-            var name = folder.Name;
-            var isPartial = name.EndsWith(PartialSuffix, StringComparison.Ordinal);
-            if (isPartial)
-                name = name[..^PartialSuffix.Length];
+            var staged = dir.Name.EndsWith(PartialSuffix, StringComparison.Ordinal);
+            var digits = staged ? dir.Name[..^PartialSuffix.Length] : dir.Name;
+            if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var stamp))
+                continue; // not ours
 
-            if (!long.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var stamp))
-                continue;
-
-            if (isPartial || !folder.EnumerateFiles("*", SearchOption.AllDirectories).Any())
+            // Partial folders are never enumerated; a numbered folder with no file at any depth is a leftover too.
+            if (staged || !dir.EnumerateFiles("*", SearchOption.AllDirectories).Any())
             {
-                log.Info($"Removing incomplete backup {folder.Name}");
-                TryDeleteDirectory(folder.FullName, log);
-                continue;
+                log.Info($"Deleting unfinished backup {dir.Name}");
+                DeleteQuietly(dir.FullName, log);
             }
-
-            backups.Add((stamp, folder));
+            else
+            {
+                finished.Add((stamp, dir));
+            }
         }
 
-        foreach (var (_, folder) in backups.OrderByDescending(b => b.Stamp).Skip(keep))
+        // Stable newest-first order (folders like "01" and "1" share a stamp and keep their listing order).
+        var surplus = finished.OrderByDescending(entry => entry.Stamp).Skip(keepCount).Select(entry => entry.Dir);
+        foreach (var dir in surplus)
         {
-            log.Info($"Removing old backup {folder.Name} (keeping {keep})");
-            TryDeleteDirectory(folder.FullName, log);
+            log.Info($"Deleting backup {dir.Name}, over the limit of {keepCount}");
+            DeleteQuietly(dir.FullName, log);
         }
     }
 
-    private static void TryDeleteDirectory(string path, IBackupLog log)
+    private static int CopySaveFiles(string xivFolder, string destination)
+    {
+        var total = 0;
+        foreach (var characterDir in Directory.EnumerateDirectories(xivFolder, "FFXIV_CHR*"))
+        {
+            var copyDir = Directory.CreateDirectory(Path.Combine(destination, Path.GetFileName(characterDir))).FullName;
+            foreach (var source in Directory.EnumerateFiles(characterDir, "*.DAT"))
+            {
+                File.Copy(source, Path.Combine(copyDir, Path.GetFileName(source)), overwrite: true);
+                total++;
+            }
+        }
+
+        return total;
+    }
+
+    private static void DeleteQuietly(string folder, IBackupLog log)
     {
         try
         {
-            if (Directory.Exists(path))
-                Directory.Delete(path, true);
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
         }
         catch (Exception ex)
         {
-            log.Error(ex, $"Could not delete {path}");
+            log.Error(ex, $"Could not delete {folder}");
         }
     }
 }
