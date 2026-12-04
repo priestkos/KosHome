@@ -261,13 +261,13 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 ## Tests
 
-A host xUnit suite (75 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (166);
+A host xUnit suite (79 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
+defaults, version label, no-network scan, old Quill14 settings) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (166);
 console checks for Character Sync (117), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
 checks, per-mod backups and restore, foreign folders left alone, links refused, resumable restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
-FrontlineAdvisor (185), GateAlert (196), KeyLock (65),
-Nameplate Offset (113), Ocean Fishing (162: the schedule against route.py for 301 departures per ship, card timing,
-alarm, worth-boarding tags, fish tabs, spectral clock, layout), VenueLedger (540), WorldClock14 (759,439) and
+FrontlineAdvisor (185), GateAlert (224), KeyLock (65),
+Nameplate Offset (113), Ocean Fishing (173: the schedule against route.py for 301 departures per ship, card timing,
+alarm, worth-boarding tags, fish tabs, spectral clock, layout, the added hooksets), VenueLedger (572), WorldClock14 (759,440) and
 Aetherpath (logic and maths). All fourteen run in CI before the build.
 
 ```
