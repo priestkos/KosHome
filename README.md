@@ -263,7 +263,7 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 A host xUnit suite (75 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
 defaults, version label, no-network scan) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (166);
-console checks for Character Sync (72), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
+console checks for Character Sync (117), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
 checks, per-mod backups and restore, foreign folders left alone, links refused, resumable restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
 FrontlineAdvisor (185), GateAlert (196), KeyLock (65),
 Nameplate Offset (113), Ocean Fishing (162: the schedule against route.py for 301 departures per ship, card timing,
@@ -306,7 +306,7 @@ Kept so the originals can be checked for new features, or for fixes after a game
 
 | App | Original | Licence | Taken from | Look there when |
 |---|---|---|---|---|
-| Character Sync | [Dalamud.CharacterSync](https://github.com/goaaats/Dalamud.CharacterSync) by goaaats, continued in the forks [reiichi001](https://github.com/reiichi001/Dalamud.CharacterSync) and [Xpahtalo](https://github.com/Xpahtalo/Dalamud.CharacterSync) (the active one) | none stated | code adapted from priestkos's fixed fork of Xpahtalo's `2a9f15e` (2.1.1.2) | a patch moves `FileInterface.OpenFile` or changes which `.DAT` files hold what; Xpahtalo's Dec 2026 hotfix commits (`e756d24`..`9c284d5`) are already covered here |
+| Character Sync | [Dalamud.CharacterSync](https://github.com/goaaats/Dalamud.CharacterSync) by goaaats, continued in the forks [reiichi001](https://github.com/reiichi001/Dalamud.CharacterSync) and [Xpahtalo](https://github.com/Xpahtalo/Dalamud.CharacterSync) (the active one) | none stated | started as a port of priestkos's fixed fork of Xpahtalo's `2a9f15e` (2.1.1.2), then partly rewritten clean-room from a behaviour spec without reading the original; 24 of 232 code lines still match it (settings names and defaults kept so saved settings load, plus a few button labels) | a patch moves `FileInterface.OpenFile` or changes which `.DAT` files hold what; Xpahtalo's Dec 2026 hotfix commits (`e756d24`..`9c284d5`) are already covered here |
 | DataCompressor | [AetherPress](https://github.com/ShaalaXIV/AetherPress) by ShaalaXIV | MIT | rewritten from AetherPress 1.3.8 (`9bb22cf`); no code used | Penumbra's API or texture formats change, or AetherPress adds a feature |
 | Ocean Fishing | [DistantSeas](https://github.com/NotNite/DistantSeas) by NotNite | AGPL-3.0 | written from scratch on the user's own route data; no code used | a patch adds routes, fish or spots, or changes the boat's game state |
 
