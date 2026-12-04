@@ -72,7 +72,7 @@ public static partial class Templates
                 "mefirst" => First(ctx.Me),
                 "target" => ctx.Target,
                 "targetfirst" => First(ctx.Target),
-                "tell" => ctx.Tell,
+                "tell" => NameOnly(ctx.Tell),
                 "tellfirst" => First(ctx.Tell),
                 "tellname" => NameOnly(ctx.Tell),
                 _ => null,

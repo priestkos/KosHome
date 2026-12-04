@@ -918,7 +918,7 @@ public sealed class MainWindow : Window
             "A half-sent or altered scene post is worse than none; spacing keeps you clear of chat spam.");
         Section("Step mode", "One chunk per press: Send next in the window, or /quill next from a hotbar macro. If a chunk fails or you Stop, the chunk row offers Resend for each one that did not go out.",
             "Lets you pause mid-post when someone interrupts the scene.");
-        Section("Templates", "{me} {target} {tell} (and …first), {tellname} (no world; a yellow line warns if the draft then goes to someone else), {?word} asks you, {a|b|c} picks one and avoids last time's pick. Search ranks pinned, then name matches, then recently and often used.",
+        Section("Templates", "{me} {target} {tell} (and …first); {tell} and {tellname} give the name without the world (a yellow line warns if the draft then goes to someone else), {?word} asks you, {a|b|c} picks one and avoids last time's pick. Search ranks pinned, then name matches, then recently and often used.",
             "Reused lines stop reading canned, and the ones you use most float up.");
         Section("Spell check", "English word list (dwyl/english-words, public domain), one-edit suggestions, your own dictionary. Capitalised words mid-sentence are taken as names and skipped; Japanese is not checked.",
             "Basic by design: it catches typos, not grammar.");

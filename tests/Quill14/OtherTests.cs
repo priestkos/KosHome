@@ -68,7 +68,7 @@ public class TemplateTests
     public void Variables()
     {
         var r = R("{me}/{mefirst} {target}/{targetfirst} {tell}/{tellfirst}");
-        Assert.Equal("Ann Lee/Ann Bo Ray/Bo Cy Fox@Odin/Cy", r.Text);
+        Assert.Equal("Ann Lee/Ann Bo Ray/Bo Cy Fox/Cy", r.Text);
         Assert.Empty(r.Missing);
     }
 

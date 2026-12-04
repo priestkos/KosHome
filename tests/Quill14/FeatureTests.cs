@@ -124,9 +124,11 @@ public class FeatureTests
     }
 
     [Fact]
-    public void F3_TellStaysExactlyAsItWas()
+    public void F3_TellIsTheNameWithoutWorld()
     {
-        Assert.Equal("Ann Lee@Balmung", Resolve("{tell}").Text);
+        // User, 2026-12-04: {tell} drops the @World part, like {tellname}.
+        Assert.Equal("Ann Lee", Resolve("{tell}").Text);
+        Assert.Equal(Resolve("{tellname}").Text, Resolve("{tell}").Text);
         Assert.Equal("Ann", Resolve("{tellfirst}").Text);
     }
 
