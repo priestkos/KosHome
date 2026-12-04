@@ -166,8 +166,8 @@ internal static partial class Program
 
         var apartment = new Venue { District = Districts.Mist, Ward = 5, Plot = 10, Kind = PropertyKind.Apartment, Unit = 12 };
         Eq(Address.Describe(apartment), "Mist · Ward 5 · Apartment 12", "apartment address (plot not shown)");
-        Ok(Travel.Command(apartment) is null, "apartments build no /li command (syntax not in Lifestream's help)");
-        Eq(Travel.Preview(apartment), "Mist · Ward 5 · Apartment 12", "apartment preview falls back to the address");
+        Eq(Travel.Command(apartment), "/li mist w5 apartment 12", "apartment builds Lifestream's apartment form");
+        Eq(Travel.Preview(apartment), "/li mist w5 apartment 12", "apartment preview is the command");
 
         apartment.Subdivision = true;
         Eq(Address.Describe(apartment), "Mist · Ward 5 · Apartment 12 (subdivision)", "subdivision apartment address");

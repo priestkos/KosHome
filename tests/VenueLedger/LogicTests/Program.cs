@@ -62,6 +62,7 @@ internal static partial class Program
         DeleteConfirmation();
         NextTwelveHoursBoundary();
         AlertsSurviveRestart();
+        ApartmentTravel();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0

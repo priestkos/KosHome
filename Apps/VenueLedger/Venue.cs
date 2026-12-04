@@ -385,19 +385,32 @@ public static class Links
 public static class Travel
 {
     /// <summary>
-    /// A house plot (or an FC room, which the command takes to its house). Apartments never qualify: Lifestream's README
-    /// and /li help document only &lt;district&gt; &lt;ward&gt; &lt;plot&gt;, so no apartment command is built.
+    /// Highest apartment number a /li command can carry: Lifestream's parser reads the number as "[0-9]{1,2}"
+    /// (Utils.ReplaceAddressBookRegex, %numeric) and does not anchor the end, so "apartment 100" would be read as 10.
     /// </summary>
-    public static bool HasAddress(Venue venue) =>
-        venue.Kind != PropertyKind.Apartment &&
-        venue.Ward is > 0 and <= Districts.MaxWard && venue.Plot is > 0 and <= Districts.MaxPlot &&
-        Districts.Keyword(venue.District) is not null;
+    public const int MaxApartment = 99;
 
     /// <summary>
-    /// Lifestream syntax, taken from the plugin's own /li help text:
+    /// A house plot (or an FC room, which the command takes to its house) needs district, ward and plot; an apartment
+    /// needs district, ward and an apartment number Lifestream can read (1 to <see cref="MaxApartment"/>).
+    /// </summary>
+    public static bool HasAddress(Venue venue) =>
+        venue.Ward is > 0 and <= Districts.MaxWard &&
+        Districts.Keyword(venue.District) is not null &&
+        (venue.Kind == PropertyKind.Apartment
+            ? venue.Unit is > 0 and <= MaxApartment
+            : venue.Plot is > 0 and <= Districts.MaxPlot);
+
+    /// <summary>
+    /// Lifestream syntax. Houses, from the plugin's own /li help text (Lang.cs):
     ///   /li &lt;district&gt; &lt;ward&gt; &lt;plot&gt;              - current world
     ///   /li &lt;world&gt; &lt;district&gt; &lt;ward&gt; &lt;plot&gt;      - another world
-    /// Null when the address is incomplete: a wrong command is worse than none.
+    /// Apartments, from the parser /li runs (Utils.TryParseAddressBookEntry, Lifestream d4780877, Utils.cs:1163-1195),
+    /// whose apartment patterns need the "W" and "apartment" words; the subdivision word sits between them:
+    ///   /li [&lt;world&gt;] &lt;district&gt; w&lt;ward&gt; [subdivision ]apartment &lt;n&gt;
+    /// The same words as the address Lifestream copies from its address book (AddressBookEntry.cs:64). Without a world,
+    /// Lifestream retries with the current world, as for houses. Null when the address is incomplete: a wrong command is
+    /// worse than none.
     /// </summary>
     public static string? Command(Venue venue)
     {
@@ -410,6 +423,15 @@ public static class Travel
         if (world.Length > 0) parts.Add(world);
 
         parts.Add(keyword);
+        if (venue.Kind == PropertyKind.Apartment)
+        {
+            parts.Add("w" + venue.Ward.ToString(CultureInfo.InvariantCulture));
+            if (venue.Subdivision) parts.Add("subdivision");
+            parts.Add("apartment");
+            parts.Add(venue.Unit.ToString(CultureInfo.InvariantCulture));
+            return string.Join(' ', parts);
+        }
+
         parts.Add(venue.Ward.ToString(CultureInfo.InvariantCulture));
         parts.Add(venue.Plot.ToString(CultureInfo.InvariantCulture));
         return string.Join(' ', parts);
