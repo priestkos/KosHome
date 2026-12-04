@@ -247,11 +247,11 @@
   // CharacterSyncPlugin.Status after the hook went in at the title screen.
   function charsyncBody(s) {
     const lines = [
-      "This window allows you to configure Character Sync.",
-      "Click the button below while being logged in on your main character - all logins from now on will use this character's save data!",
-      "None of your save data will be modified.",
-      "Please note that it is recommended to restart your game after changing these settings.",
-      "Changes are saved automatically.",
+      "Character Sync lets all your characters share one character's save data.",
+      "Log in on your main character and press the button below: from then on, every login uses that character's save data.",
+      "Your save files themselves are never changed.",
+      "A game restart is recommended after you change these settings.",
+      "Changes are saved as you make them.",
     ];
     const syncs = ["Sync Hotbars", "Sync Macros", "Sync Keybinds", "Sync Chatlog Settings", "Sync Character Settings", "Sync Keyboard Settings",
       "Sync Gamepad Settings", "Sync Card Sets and Verminion Settings", "Sync HUD Layout (ADDON.DAT)"];
