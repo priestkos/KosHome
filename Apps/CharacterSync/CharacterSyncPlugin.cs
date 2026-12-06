@@ -30,6 +30,8 @@ public sealed class CharacterSyncPlugin : IKosApp
         "Not syncing this session: Character Sync started while a character was logged in. It starts with the next game start.";
     private const string StatusHookFailed =
         "Not syncing this session: the game's file loading could not be hooked (see /xllog).";
+    private const string StatusBackupFailed =
+        "Not syncing this session: the character data backup failed (see /xllog). It is tried again at the next start.";
 
     // Per game process, not per app start: switching the app off and on at the title screen must not back up twice.
     private static bool backupTakenThisProcess;
@@ -62,13 +64,20 @@ public sealed class CharacterSyncPlugin : IKosApp
             return;
         }
 
-        if (plan.RunBackup)
+        // Fail closed: the redirect is installed only after this game start's backup exists (or one was already made
+        // this process). A failed backup is not counted, so the next start of the app tries again.
+        var outcome = SyncRules.BeginSession(plan, backupTakenThisProcess, TakeBackup);
+        backupTakenThisProcess = outcome.BackedUpThisProcess;
+        if (outcome.BackupFailed)
         {
-            backupTakenThisProcess = true;
-            TakeBackup();
+            this.Status = StatusBackupFailed;
+            Notify(NotificationType.Error, "Sync off: backup failed",
+                   "Character Sync could not back up the character data files and syncs nothing this session. Details are in /xllog.");
+            return;
         }
 
-        this.InstallHook();
+        if (outcome.InstallHook)
+            this.InstallHook();
     }
 
     // The exact shape of FFXIVClientStructs' FileInterface.OpenFile.
@@ -108,12 +117,13 @@ public sealed class CharacterSyncPlugin : IKosApp
             InitialDuration = TimeSpan.FromMinutes(1),
         });
 
-    private static unsafe void TakeBackup()
+    /// <summary>True only when a new backup folder was made (BackupRotation.Run returns null on any failure).</summary>
+    private static unsafe bool TakeBackup()
     {
         var framework = GameFramework.Instance();
         var userFolder = framework is null ? string.Empty : framework->UserPathString;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        BackupRotation.Run(userFolder, BackupsFolder, now, Service.Settings.BackupCount, new DalamudBackupLog());
+        return BackupRotation.Run(userFolder, BackupsFolder, now, Service.Settings.BackupCount, new DalamudBackupLog()) is not null;
     }
 
     private static bool IsShared(string datName) =>

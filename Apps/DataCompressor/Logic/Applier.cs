@@ -38,15 +38,24 @@ internal static class Applier
                                                      string stagingDir, Action<string>? progress, CancellationToken cancel)
     {
         Directory.CreateDirectory(stagingDir);
-        CleanTemps(modFolder);
+        var jobDir = Path.Combine(stagingDir, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(jobDir);
         var outcomes = new List<FileOutcome>();
-        var changes = plan.Changes.ToList();
-        for (var i = 0; i < changes.Count; i++)
+        try
         {
-            cancel.ThrowIfCancellationRequested();
-            var t = changes[i];
-            progress?.Invoke($"{plan.Scan.ModName}: {i + 1}/{changes.Count} {t.Entry.Rel}");
-            outcomes.Add(await ApplyFileAsync(plan.Scan, t, modFolder, store, converter, stagingDir, cancel).ConfigureAwait(false));
+            var changes = plan.Changes.ToList();
+            for (var i = 0; i < changes.Count; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var t = changes[i];
+                progress?.Invoke($"{plan.Scan.ModName}: {i + 1}/{changes.Count} {t.Entry.Rel}");
+                outcomes.Add(await ApplyFileAsync(plan.Scan, t, modFolder, store, converter, jobDir, cancel).ConfigureAwait(false));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(jobDir, recursive: false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
         return new ApplyResult(plan.Scan.ModDir, outcomes);
@@ -196,7 +205,21 @@ internal static class Applier
         try
         {
             var entry = store.Find(modDir, rel) ?? throw new IOException("no backup entry");
-            AtomicFile.CopyOver(store.BackupPath(modDir, rel), path);
+            var backup = store.BackupPath(modDir, rel);
+            using var input = new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read);
+            AtomicFile.Write(path, output =>
+            {
+                using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                var buffer = new byte[1 << 20];
+                int count;
+                while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    sha.AppendData(buffer, 0, count);
+                    output.Write(buffer, 0, count);
+                }
+                if (!string.Equals(Convert.ToHexString(sha.GetHashAndReset()), entry.OriginalSha256, StringComparison.Ordinal))
+                    throw new InvalidDataException("backup is damaged");
+            });
             if (string.Equals(AtomicFile.Sha256(path), entry.OriginalSha256, StringComparison.Ordinal))
                 return new FileOutcome(rel, false, $"{why}; the original was put back", before, entry.OriginalSize);
         }
@@ -221,27 +244,4 @@ internal static class Applier
         return fi.Exists && fi.Length == entry.Size && fi.LastWriteTimeUtc == entry.WriteUtc;
     }
 
-    /// <summary>Deletes "*.dcomp-new" files an interrupted write left in a mod folder.</summary>
-    public static int CleanTemps(string modFolder)
-    {
-        if (!Directory.Exists(modFolder))
-            return 0;
-        var n = 0;
-        foreach (var file in Directory.EnumerateFiles(modFolder, "*" + AtomicFile.TempSuffix, SearchOption.AllDirectories))
-        {
-            AtomicFile.TryDelete(file);
-            n++;
-        }
-
-        return n;
-    }
-
-    /// <summary>Empties the staging folder (files a cancelled conversion may still have been writing).</summary>
-    public static void CleanStaging(string stagingDir)
-    {
-        if (!Directory.Exists(stagingDir))
-            return;
-        foreach (var file in Directory.EnumerateFiles(stagingDir))
-            AtomicFile.TryDelete(file);
-    }
 }

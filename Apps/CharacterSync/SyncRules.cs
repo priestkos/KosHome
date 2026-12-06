@@ -58,4 +58,39 @@ internal static class SyncRules
 
         return new StartPlan(InstallHook: true, RunBackup: !alreadyBackedUp, WarnRestartNeeded: false);
     }
+
+    /// <summary>Carries out <paramref name="plan"/>'s backup step and says whether the hook may be installed. Fails
+    /// closed: when the backup is due and does not succeed (returns false or throws), no hook is installed and the
+    /// process is not marked as backed up, so the next start of the app tries the backup again.</summary>
+    public static StartOutcome BeginSession(StartPlan plan, bool alreadyBackedUp, Func<bool> takeBackup)
+    {
+        if (!plan.InstallHook)
+            return new StartOutcome(InstallHook: false, BackedUpThisProcess: alreadyBackedUp, BackupFailed: false);
+
+        if (plan.RunBackup)
+        {
+            bool succeeded;
+            try
+            {
+                succeeded = takeBackup();
+            }
+            catch (Exception)
+            {
+                succeeded = false;
+            }
+
+            if (!succeeded)
+                return new StartOutcome(InstallHook: false, BackedUpThisProcess: alreadyBackedUp, BackupFailed: true);
+
+            return new StartOutcome(InstallHook: true, BackedUpThisProcess: true, BackupFailed: false);
+        }
+
+        if (!alreadyBackedUp)
+            return new StartOutcome(InstallHook: false, BackedUpThisProcess: false, BackupFailed: true);
+
+        return new StartOutcome(InstallHook: true, BackedUpThisProcess: true, BackupFailed: false);
+    }
 }
+
+/// <summary>The result of <see cref="SyncRules.BeginSession"/>.</summary>
+internal readonly record struct StartOutcome(bool InstallHook, bool BackedUpThisProcess, bool BackupFailed);

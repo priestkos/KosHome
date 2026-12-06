@@ -67,7 +67,6 @@ public sealed class DataCompressorPlugin : IKosApp
         });
         pi.ActivePluginsChanged += OnActivePluginsChanged;
         framework.Update += OnUpdate;
-        StartCleanup();
     }
 
     internal IPluginLog Log { get; }
@@ -454,7 +453,6 @@ public sealed class DataCompressorPlugin : IKosApp
             }
             finally
             {
-                Applier.CleanStaging(StagingDir);
                 JobText = string.Empty;
                 RefreshBackups();
             }
@@ -704,29 +702,6 @@ public sealed class DataCompressorPlugin : IKosApp
             Log.Warning(ex, "DataCompressor: could not list backups");
             return [];
         }
-    }
-
-    /// <summary>Leftovers from an interrupted run: ".partial" backups, staging files, "*.dcomp-new" in backed-up mods.</summary>
-    private void StartCleanup()
-    {
-        var modsRoot = Penumbra.ModDirectory();
-        var store = Store;
-        StartJob("Tidying up", ct =>
-        {
-            store?.CleanPartials();
-            Applier.CleanStaging(StagingDir);
-            if (modsRoot is not null)
-            {
-                foreach (var b in SafeList(store).Concat(SafeList(OldStore)))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (ModScanner.IsPlainFolderName(b.ModDir))
-                        Applier.CleanTemps(Path.Combine(modsRoot, b.ModDir));
-                }
-            }
-
-            return Task.CompletedTask;
-        });
     }
 
     /// <summary>Never waits (this runs on the framework thread, which a job may be waiting on): the job is cancelled and
