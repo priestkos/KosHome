@@ -954,6 +954,100 @@ try
 
         Console.WriteLine($"  real files: {n}");
     }
+
+    // ---- Leftovers of an interrupted run --------------------------------------------------------------------------
+    // Only DataCompressor's own names are removed (<name>.<32 hex>.dcomp-new / .partial, and <32 hex> staging job
+    // folders), never a file by its extension alone; anything changed in the last LeftoverAge may belong to a job still
+    // running in another game client and is kept; links are never followed.
+    {
+        var aged = DateTime.UtcNow - AtomicFile.LeftoverAge - TimeSpan.FromMinutes(5);
+        string Owned(string name, string suffix) => name + "." + Guid.NewGuid().ToString("N") + suffix;
+        string Touch(string path, bool old = true)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, [7]);
+            if (old) File.SetLastWriteTimeUtc(path, aged);
+            return path;
+        }
+
+        var hex0 = new string('0', 32);
+        Check("lo-name-owned", AtomicFile.IsOwnedLeftover("a_d.tex." + hex0 + AtomicFile.TempSuffix, AtomicFile.TempSuffix));
+        Check("lo-name-rules", !AtomicFile.IsOwnedLeftover("a_d.tex" + AtomicFile.TempSuffix, AtomicFile.TempSuffix) &&
+                               !AtomicFile.IsOwnedLeftover("." + hex0 + AtomicFile.TempSuffix, AtomicFile.TempSuffix) &&
+                               !AtomicFile.IsOwnedLeftover("a." + new string('0', 31) + AtomicFile.TempSuffix, AtomicFile.TempSuffix) &&
+                               !AtomicFile.IsOwnedLeftover("a." + new string('A', 32) + AtomicFile.TempSuffix, AtomicFile.TempSuffix) &&
+                               !AtomicFile.IsOwnedLeftover("a." + new string('g', 32) + AtomicFile.TempSuffix, AtomicFile.TempSuffix) &&
+                               !AtomicFile.IsOwnedLeftover("a." + hex0 + BackupStore.PartialSuffix, AtomicFile.TempSuffix));
+
+        // In a mod folder.
+        var lMod = Path.Combine(scratch, "leftmods", "LMod");
+        var ownedTemp = Touch(Path.Combine(lMod, "t", Owned("a_d.tex", AtomicFile.TempSuffix)));
+        var freshTemp = Touch(Path.Combine(lMod, "t", Owned("b_d.tex", AtomicFile.TempSuffix)), old: false);
+        var usersTemp = Touch(Path.Combine(lMod, "t", "a_d.tex" + AtomicFile.TempSuffix));
+        var lOutside = Path.Combine(scratch, "leftoutside");
+        var outsideTemp = Touch(Path.Combine(lOutside, Owned("x.tex", AtomicFile.TempSuffix)));
+        var lLink = Path.Combine(lMod, "link");
+        var lLinkKind = MakeDirLink(lLink, lOutside);
+        var removedTemps = Applier.CleanTemps(lMod);
+        Check("lo-temps-owned-removed", !File.Exists(ownedTemp) && removedTemps == 1, removedTemps.ToString());
+        Check("lo-temps-fresh-kept", File.Exists(freshTemp));
+        Check("lo-temps-users-kept", File.Exists(usersTemp));
+        if (lLinkKind is null) Console.WriteLine("  SKIP lo-temps-link: no link could be made");
+        else Check("lo-temps-link-not-followed", File.Exists(outsideTemp), lLinkKind);
+
+        // In the backup store: only DataCompressor's own backups, files/ and the manifest's own temp.
+        var lStore = new BackupStore(Path.Combine(scratch, "leftstore"));
+        var lSrc = Path.Combine(scratch, "leftsrc");
+        Directory.CreateDirectory(lSrc);
+        File.WriteAllBytes(Path.Combine(lSrc, "c_d.tex"), [1, 2, 3]);
+        lStore.EnsureBackup("lmod", "L Mod", lSrc, "c_d.tex");
+        var ownedPartial = Touch(Path.Combine(lStore.Root, "lmod", "files", "a", Owned("y.tex", BackupStore.PartialSuffix)));
+        var freshPartial = Touch(Path.Combine(lStore.Root, "lmod", "files", "a", Owned("z.tex", BackupStore.PartialSuffix)), old: false);
+        var plainPartial = Touch(Path.Combine(lStore.Root, "lmod", "files", "a", "y.tex" + BackupStore.PartialSuffix));
+        var manifestTemp = Touch(Path.Combine(lStore.Root, "lmod", Owned("manifest.json", AtomicFile.TempSuffix)));
+        var noIndexPartial = Touch(Path.Combine(lStore.Root, "noindex", "files", Owned("q.tex", BackupStore.PartialSuffix)));
+        var removedPartials = lStore.CleanPartials();
+        Check("lo-partials-owned-removed", !File.Exists(ownedPartial) && !File.Exists(manifestTemp) && removedPartials == 2, removedPartials.ToString());
+        Check("lo-partials-others-kept", File.Exists(freshPartial) && File.Exists(plainPartial) && File.Exists(noIndexPartial));
+        Check("lo-partials-backup-intact", lStore.Load("lmod")?.Files.Count == 1 && File.Exists(lStore.BackupPath("lmod", "c_d.tex")));
+
+        // Staging: whole job folders, nothing else.
+        var lStaging = Path.Combine(scratch, "leftstaging");
+        var oldJob = Path.Combine(lStaging, Guid.NewGuid().ToString("N"));
+        Touch(Path.Combine(oldJob, "sub", "half.tex"));
+        Touch(Path.Combine(oldJob, "x.tex"));
+        Directory.SetLastWriteTimeUtc(Path.Combine(oldJob, "sub"), aged);
+        Directory.SetLastWriteTimeUtc(oldJob, aged);
+        var freshJob = Path.Combine(lStaging, Guid.NewGuid().ToString("N"));
+        Touch(Path.Combine(freshJob, "x.tex"), old: false);
+        var dottedDir = Path.Combine(lStaging, "ab." + Guid.NewGuid().ToString("N"));
+        Touch(Path.Combine(dottedDir, "keep.txt"));
+        Directory.SetLastWriteTimeUtc(dottedDir, aged);
+        var otherDir = Path.Combine(lStaging, "notes");
+        Touch(Path.Combine(otherDir, "keep.txt"));
+        Directory.SetLastWriteTimeUtc(otherDir, aged);
+        var stagingOutside = Path.Combine(scratch, "leftstagingoutside");
+        var stagingOutsideFile = Touch(Path.Combine(stagingOutside, "precious.txt"));
+        var linkJob = Path.Combine(lStaging, Guid.NewGuid().ToString("N"));
+        var linkJobKind = MakeDirLink(linkJob, stagingOutside);
+        var removedJobs = Applier.CleanStaging(lStaging);
+        Check("lo-staging-old-job-removed", !Directory.Exists(oldJob), removedJobs.ToString());
+        Check("lo-staging-fresh-and-other-kept", Directory.Exists(freshJob) && File.Exists(Path.Combine(otherDir, "keep.txt")) && Directory.Exists(dottedDir));
+        if (linkJobKind is null) Console.WriteLine("  SKIP lo-staging-link: no link could be made");
+        else Check("lo-staging-link-target-kept", File.Exists(stagingOutsideFile), linkJobKind);
+
+        // A job leaves no folder behind even when the converter leaves a stray file in it.
+        var sStaging = Path.Combine(scratch, "straystaging");
+        var sStore = new BackupStore(Path.Combine(scratch, "straybackups"));
+        var (sPlan, sFolder, _, _) = FreshMod("StrayMod");
+        var strayConv = new FakeConverter { Mode = FakeConverter.Fault.Stray };
+        var sResult = await Applier.ApplyAsync(sPlan, sFolder, sStore, strayConv, sStaging, null, CancellationToken.None);
+        Check("lo-job-written", sResult.Written == 1, string.Join(" | ", sResult.Files.Select(f => f.Message)));
+        Check("lo-job-folder-removed", !Directory.EnumerateFileSystemEntries(sStaging).Any(),
+              string.Join(",", Directory.EnumerateFileSystemEntries(sStaging, "*", SearchOption.AllDirectories)));
+        RemoveLink(lLink);
+        RemoveLink(linkJob);
+    }
 }
 finally
 {
@@ -980,7 +1074,7 @@ internal static class TestNative
 /// chain (Penumbra's level count), or a deliberate fault.</summary>
 internal sealed class FakeConverter : ITexConverter
 {
-    public enum Fault { None, Throw, WrongSize, Larger }
+    public enum Fault { None, Throw, WrongSize, Larger, Stray }
 
     public Fault Mode { get; set; }
 
@@ -1002,6 +1096,8 @@ internal sealed class FakeConverter : ITexConverter
         s.Write(new byte[TexFile.ChainBytes(TexFile.Bc7, w, h, 0, mips)]);
         if (Mode == Fault.Larger)
             s.Write(new byte[new FileInfo(input).Length]);
+        if (Mode == Fault.Stray) // a side file left next to the output, as a crashed or cancelled conversion could
+            File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(output)!, "stray.tmp"), [9]);
         return Task.CompletedTask;
     }
 }

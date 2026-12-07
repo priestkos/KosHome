@@ -39,6 +39,64 @@ internal static class AtomicFile
 
     public static void WriteAllBytes(string target, byte[] bytes) => Write(target, s => s.Write(bytes));
 
+    /// <summary>Leftovers younger than this may belong to a job still running in another game client; they are kept.</summary>
+    internal static readonly TimeSpan LeftoverAge = TimeSpan.FromMinutes(30);
+
+    /// <summary>Recursive listing that never enters a junction or symbolic link (nor any other reparse point).</summary>
+    internal static readonly EnumerationOptions NoLinks = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+    };
+
+    /// <summary>True only for a name DataCompressor itself makes: "&lt;name&gt;.&lt;32 lowercase hex&gt;&lt;suffix&gt;"
+    /// (a Guid "N" string) with a non-empty name. A file is never treated as a leftover by its extension alone.</summary>
+    internal static bool IsOwnedLeftover(string fileName, string suffix)
+    {
+        if (!fileName.EndsWith(suffix, StringComparison.Ordinal))
+            return false;
+        var stem = fileName.AsSpan(0, fileName.Length - suffix.Length);
+        if (stem.Length < 34 || stem[^33] != '.')
+            return false;
+        foreach (var c in stem[^32..])
+        {
+            if (c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>The newest write time of a folder and of the entries directly in it.</summary>
+    internal static DateTime NewestWriteUtc(DirectoryInfo dir)
+    {
+        var newest = dir.LastWriteTimeUtc;
+        try
+        {
+            foreach (var entry in dir.EnumerateFileSystemInfos())
+            {
+                if (entry.LastWriteTimeUtc > newest)
+                    newest = entry.LastWriteTimeUtc;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return newest;
+    }
+
+    /// <summary>Deletes <paramref name="file"/> when it has an owned leftover name and is older than
+    /// <see cref="LeftoverAge"/>. True when it was deleted.</summary>
+    internal static bool RemoveLeftover(FileInfo file, string suffix)
+    {
+        if (!IsOwnedLeftover(file.Name, suffix) || DateTime.UtcNow - file.LastWriteTimeUtc < LeftoverAge)
+            return false;
+        TryDelete(file.FullName);
+        return !File.Exists(file.FullName);
+    }
+
     /// <summary>The game can hold a texture open for a moment while it loads it; try a few times before giving up.</summary>
     private static void MoveWithRetry(string from, string to)
     {
@@ -485,8 +543,39 @@ internal sealed class BackupStore(string root, bool legacy = false)
 
     public long TotalBytes() => List().Sum(b => b.Bytes);
 
-    /// <summary>Interrupted files have no durable ownership proof; leave them alone.</summary>
-    public int CleanPartials() => 0;
+    /// <summary>Removes what an interrupted backup or index save left, and nothing else: in each of DataCompressor's own
+    /// backups only, "&lt;file&gt;.&lt;guid&gt;.partial" under files/ and "manifest.json.&lt;guid&gt;.dcomp-new" beside the
+    /// index (see <see cref="AtomicFile.IsOwnedLeftover"/>), once older than <see cref="AtomicFile.LeftoverAge"/>.
+    /// Links are never followed.</summary>
+    public int CleanPartials()
+    {
+        if (!Directory.Exists(Root))
+            return 0;
+        var removed = 0;
+        var manifestTempLength = "manifest.json".Length + 33 + AtomicFile.TempSuffix.Length;
+        foreach (var dir in Directory.EnumerateDirectories(Root))
+        {
+            var name = Path.GetFileName(dir);
+            if (!ModScanner.IsPlainFolderName(name) || PathSafety.LinkBelow(Root, dir) is not null || Read(name).State != State.Ours)
+                continue;
+            foreach (var file in new DirectoryInfo(dir).EnumerateFiles("manifest.json.*" + AtomicFile.TempSuffix))
+            {
+                if (file.Name.Length == manifestTempLength && AtomicFile.RemoveLeftover(file, AtomicFile.TempSuffix))
+                    removed++;
+            }
+
+            var files = Path.Combine(dir, "files");
+            if (!Directory.Exists(files) || PathSafety.LinkBelow(Root, files) is not null)
+                continue;
+            foreach (var file in new DirectoryInfo(files).EnumerateFiles("*" + PartialSuffix, AtomicFile.NoLinks))
+            {
+                if (AtomicFile.RemoveLeftover(file, PartialSuffix))
+                    removed++;
+            }
+        }
+
+        return removed;
+    }
 
     /// <summary>The oldest backups to forget, oldest first, until the rest fit in <paramref name="capBytes"/>.</summary>
     public static List<BackupSummary> PickPrune(IEnumerable<BackupSummary> backups, long capBytes)

@@ -34,6 +34,60 @@ internal static class Applier
     /// <summary>Tests only: runs right after a mod file is replaced, before it is checked.</summary>
     internal static Action<string>? TestAfterReplace;
 
+    /// <summary>Removes the replace temps an interrupted write left in a mod: "&lt;file&gt;.&lt;guid&gt;.dcomp-new" only (see
+    /// <see cref="AtomicFile.IsOwnedLeftover"/>), once older than <see cref="AtomicFile.LeftoverAge"/>. A mod's own file
+    /// that merely ends in .dcomp-new is kept, and links inside the mod are not followed.</summary>
+    public static int CleanTemps(string modFolder)
+    {
+        if (!Directory.Exists(modFolder))
+            return 0;
+        var removed = 0;
+        foreach (var file in new DirectoryInfo(modFolder).EnumerateFiles("*" + AtomicFile.TempSuffix, AtomicFile.NoLinks))
+        {
+            if (AtomicFile.RemoveLeftover(file, AtomicFile.TempSuffix))
+                removed++;
+        }
+
+        return removed;
+    }
+
+    /// <summary>Removes job folders (named by a Guid "N" string, as <see cref="ApplyAsync"/> makes them) that an interrupted
+    /// run left in the staging folder, once nothing in them changed for <see cref="AtomicFile.LeftoverAge"/>. Anything
+    /// else in the staging folder is kept; a link is removed as a link, never followed.</summary>
+    public static int CleanStaging(string stagingDir)
+    {
+        if (!Directory.Exists(stagingDir))
+            return 0;
+        var removed = 0;
+        foreach (var dir in new DirectoryInfo(stagingDir).EnumerateDirectories())
+        {
+            if (!IsJobFolderName(dir.Name) || DateTime.UtcNow - AtomicFile.NewestWriteUtc(dir) < AtomicFile.LeftoverAge)
+                continue;
+            if (DeleteJobFolder(dir))
+                removed++;
+        }
+
+        return removed;
+    }
+
+    private static bool IsJobFolderName(string name) => name.Length == 32 && name.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static bool DeleteJobFolder(DirectoryInfo dir)
+    {
+        try
+        {
+            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                dir.Delete(); // a link: remove the link itself, never what it points at
+            else
+                dir.Delete(recursive: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static async Task<ApplyResult> ApplyAsync(ModPlan plan, string modFolder, BackupStore store, ITexConverter converter,
                                                      string stagingDir, Action<string>? progress, CancellationToken cancel)
     {
@@ -54,8 +108,8 @@ internal static class Applier
         }
         finally
         {
-            try { Directory.Delete(jobDir, recursive: false); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            // This job's own folder: everything in it was made by this job (a converter may leave side files).
+            DeleteJobFolder(new DirectoryInfo(jobDir));
         }
 
         return new ApplyResult(plan.Scan.ModDir, outcomes);

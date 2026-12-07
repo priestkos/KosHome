@@ -67,6 +67,7 @@ public sealed class DataCompressorPlugin : IKosApp
         });
         pi.ActivePluginsChanged += OnActivePluginsChanged;
         framework.Update += OnUpdate;
+        StartCleanup();
     }
 
     internal IPluginLog Log { get; }
@@ -688,6 +689,32 @@ public sealed class DataCompressorPlugin : IKosApp
     }
 
     private List<BackupSummary> SafeBackups() => SafeList(Store);
+
+    /// <summary>Leftovers of an interrupted run, matched by DataCompressor's exact names only (never by extension): partial
+    /// backups and index temps in both stores, old staging job folders, and replace temps in the mods that have backups
+    /// (the only mods DataCompressor writes to). Recent ones are kept: another game client may still be using them.</summary>
+    private void StartCleanup()
+    {
+        var modsRoot = Penumbra.ModDirectory();
+        var store = Store;
+        StartJob("Tidying up", ct =>
+        {
+            store?.CleanPartials();
+            OldStore.CleanPartials();
+            Applier.CleanStaging(StagingDir);
+            if (modsRoot is not null)
+            {
+                foreach (var b in SafeList(store).Concat(SafeList(OldStore)))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (ModScanner.IsPlainFolderName(b.ModDir))
+                        Applier.CleanTemps(Path.Combine(modsRoot, b.ModDir));
+                }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
 
     private List<BackupSummary> SafeList(BackupStore? store)
     {
