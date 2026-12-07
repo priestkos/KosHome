@@ -21,17 +21,17 @@ concurrency:
   group: koshome-release
   cancel-in-progress: false
 
-permissions:
-  contents: write
-
 jobs:
   release:
+    permissions:
+      contents: write
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true # KosLib source-included
+          persist-credentials: false
 
       - name: Prepare automatic release (main push)
         id: auto
@@ -111,7 +111,7 @@ jobs:
 
       - name: Set up .NET
         if: steps.auto.outputs.skip != 'true'
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
