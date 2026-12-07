@@ -472,7 +472,7 @@ try
     var aStore = new BackupStore(Path.Combine(scratch, "abackups"));
     var conv = new FakeConverter();
     var aMods = Path.Combine(scratch, "amods");
-    void Put(string rel, byte[] data) { var p = Path.Combine(aMods, "AMod", rel.Replace('/', '\\')); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllBytes(p, data); }
+    void Put(string rel, byte[] data) { var p = Path.Combine(aMods, "AMod", rel.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllBytes(p, data); }
     var aDiffuse = MakeTex(TexFile.B8G8R8A8, 256, 256, 1);
     var aNormal = MakeTex(TexFile.Bc7, 512, 512, 10);
     Put("t/a_d.tex", aDiffuse);
@@ -483,7 +483,7 @@ try
                      "chara/equipment/e1/texture/v01_c0101e0001_top_n.tex": "t\\a_n.tex",
                      "chara/equipment/e1/texture/v01_c0101e0001_glv_d.tex": "t\\b_d.tex" } }
         """);
-    File.WriteAllBytes(Path.Combine(aMods, "AMod", "t", "a_d.tex" + AtomicFile.TempSuffix), [0]); // left by a crash
+    File.WriteAllBytes(Path.Combine(aMods, "AMod", "t", "a_d.tex" + AtomicFile.TempSuffix), [0xA5]); // unrelated file
     var aFolder = Path.Combine(aMods, "AMod");
     var aConfig = new Configuration();
     aConfig.Normalize();
@@ -498,7 +498,7 @@ try
     Check("apply-normal-dropped", newN.Format == TexFile.Bc7 && newN.Width == 256 && newN.MipCount == 9);
     Check("apply-normal-bytes-are-old-level-1", File.ReadAllBytes(Path.Combine(aFolder, "t", "a_n.tex")).AsSpan(80).SequenceEqual(aNormal.AsSpan((int)Info(aNormal).SurfaceOffsets[1])));
     Check("apply-saved", result.Saved == aPlan.Saving, $"{result.Saved} vs {aPlan.Saving}");
-    Check("apply-temp-cleaned", !File.Exists(Path.Combine(aFolder, "t", "a_d.tex" + AtomicFile.TempSuffix)));
+    Check("apply-unowned-temp-preserved", File.Exists(Path.Combine(aFolder, "t", "a_d.tex" + AtomicFile.TempSuffix)) && File.ReadAllBytes(Path.Combine(aFolder, "t", "a_d.tex" + AtomicFile.TempSuffix)).SequenceEqual(new byte[] { 0xA5 }));
     Check("apply-staging-empty", !Directory.EnumerateFiles(staging).Any());
     var manifest = aStore.Load("AMod")!;
     Check("apply-manifest-3", manifest.Files.Count == 3 && manifest.Files.All(f => f.WrittenSha256 is not null));
@@ -642,8 +642,9 @@ try
     userStore.EnsureBackup("bmod", "B Mod", bMod, "a/x_d.tex");
     Check("dc1-own-backup-listed", userStore.List() is [{ ModDir: "bmod", Files: 1 }] && userStore.Load("bmod")?.Format == BackupStore.FormatId,
           string.Join(",", userStore.List().Select(b => b.ModDir)));
-    File.WriteAllBytes(Path.Combine(userStore.Root, "bmod", "files", "a", "y.tex" + BackupStore.PartialSuffix), [1]);
-    Check("dc1-own-partials-cleaned", userStore.CleanPartials() == 1);
+    var unownedPartial = Path.Combine(userStore.Root, "bmod", "files", "a", "y.tex" + BackupStore.PartialSuffix);
+    File.WriteAllBytes(unownedPartial, [1]);
+    Check("dc1-unowned-partial-kept", userStore.CleanPartials() == 0 && File.Exists(unownedPartial));
     Check("dc1-own-backup-restores", userStore.Restore("bmod", bMod, false) is { Restored: 1, Complete: true } && userStore.List().Count == 0);
     // The first build's location (pluginConfigs) has manifests without the marker; they are still restorable there.
     var legacyStore = new BackupStore(Path.Combine(scratch, "oldplace", "backups"), legacy: true);
@@ -694,6 +695,20 @@ try
     var d2cOut = (await Applier.ApplyAsync(d2cPlan, d2cFolder, d2cStore, conv, staging, null, CancellationToken.None)).Files.Single();
     Applier.TestAfterReplace = null;
     Check("dc2c-mismatch-original-put-back", !d2cOut.Written && File.ReadAllBytes(d2cFile).SequenceEqual(d2cOrig), d2cOut.Message);
+
+    // A corrupted backup must never replace the bytes currently in the mod.
+    var corruptStore = new BackupStore(Path.Combine(scratch, "b069backups"));
+    var (corruptPlan, corruptFolder, corruptFile, _) = FreshMod("B069Mod");
+    byte[]? beforeRollback = null;
+    Applier.TestAfterReplace = path =>
+    {
+        File.AppendAllBytes(path, [0xEE]);
+        beforeRollback = File.ReadAllBytes(path);
+        File.WriteAllBytes(Path.Combine(corruptStore.Root, "B069Mod", "files", "t", "d.tex"), [0x01, 0x02]);
+    };
+    var corruptResult = (await Applier.ApplyAsync(corruptPlan, corruptFolder, corruptStore, conv, staging, null, CancellationToken.None)).Files.Single();
+    Applier.TestAfterReplace = null;
+    Check("b069-corrupt-backup-preserves-current", corruptResult.NeedsRestore && beforeRollback is not null && File.ReadAllBytes(corruptFile).SequenceEqual(beforeRollback), corruptResult.Message);
 
     // DC-3: a restore that stopped after putting a file back and deleting its backup copy, before the index was saved.
     var d3Store = new BackupStore(Path.Combine(scratch, "d3backups"));

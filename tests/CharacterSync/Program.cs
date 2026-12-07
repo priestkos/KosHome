@@ -90,6 +90,37 @@ foreach (var backedUp in new[] { true, false })
           outPlan.InstallHook && outPlan.RunBackup == !backedUp && !outPlan.WarnRestartNeeded, outPlan.ToString());
 }
 
+// ---- B06.7: the redirect is installed only after the session backup succeeded --------------------------------------
+{
+    var startPlan = SyncRules.PlanStart(false, true, Main, false);
+    var calls = 0;
+
+    var failed = SyncRules.BeginSession(startPlan, false, () => { calls++; return false; });
+    Check("b067-failed-backup-no-hook", !failed.InstallHook, failed.ToString());
+    Check("b067-failed-backup-not-marked", !failed.BackedUpThisProcess, failed.ToString());
+    Check("b067-failed-backup-reported", failed.BackupFailed, failed.ToString());
+    Check("b067-failed-backup-retried-next-start",
+          SyncRules.PlanStart(false, true, Main, failed.BackedUpThisProcess).RunBackup, failed.ToString());
+
+    StartOutcome? threw = null;
+    try { threw = SyncRules.BeginSession(startPlan, false, () => { calls++; throw new IOException("disk gone"); }); }
+    catch (IOException) { }
+    Check("b067-throwing-backup-no-hook", threw is { InstallHook: false, BackedUpThisProcess: false, BackupFailed: true },
+          threw?.ToString() ?? "exception escaped");
+
+    var ok = SyncRules.BeginSession(startPlan, false, () => { calls++; return true; });
+    Check("b067-good-backup-hooks", ok.InstallHook && ok.BackedUpThisProcess && !ok.BackupFailed, ok.ToString());
+
+    var before = calls;
+    var again = SyncRules.BeginSession(SyncRules.PlanStart(false, true, Main, true), true, () => { calls++; return false; });
+    Check("b067-already-backed-up-hooks", again.InstallHook && again.BackedUpThisProcess && !again.BackupFailed && calls == before, again.ToString());
+
+    var loggedIn = SyncRules.BeginSession(SyncRules.PlanStart(true, true, Main, false), false, () => { calls++; return true; });
+    Check("b067-logged-in-nothing", !loggedIn.InstallHook && !loggedIn.BackedUpThisProcess && calls == before, loggedIn.ToString());
+    var inconsistent = SyncRules.BeginSession(new StartPlan(InstallHook: true, RunBackup: false, WarnRestartNeeded: false), false, () => true);
+    Check("b067-missing-backup-never-hooks", !inconsistent.InstallHook && !inconsistent.BackedUpThisProcess, inconsistent.ToString());
+}
+
 // ---- Backups -----------------------------------------------------------------------------------------------------
 var scratch = Path.Combine(Path.GetTempPath(), "kh-charsync-tests-" + Guid.NewGuid().ToString("N")[..8]);
 var log = new ListLog();

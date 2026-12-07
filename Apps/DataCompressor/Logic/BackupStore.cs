@@ -3,19 +3,20 @@ using System.Text.Json;
 
 namespace KosHome.Apps.DataCompressor.Logic;
 
-/// <summary>Writes that never leave a half-written file in a mod: the new bytes go to "&lt;file&gt;.dcomp-new" next to the
-/// target, are flushed to disk, and then renamed over the target in one step (a same-folder rename on NTFS).</summary>
+/// <summary>Writes through a uniquely created same-directory temporary file, flushed before atomic replacement.</summary>
 internal static class AtomicFile
 {
     public const string TempSuffix = ".dcomp-new";
 
     public static void Write(string target, Action<Stream> write)
     {
-        var temp = target + TempSuffix;
+        var temp = target + "." + Guid.NewGuid().ToString("N") + TempSuffix;
+        var created = false;
         try
         {
-            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                created = true;
                 write(stream);
                 stream.Flush(flushToDisk: true);
             }
@@ -24,7 +25,8 @@ internal static class AtomicFile
         }
         catch
         {
-            TryDelete(temp);
+            if (created)
+                TryDelete(temp);
             throw;
         }
     }
@@ -232,7 +234,8 @@ internal sealed class BackupStore(string root, bool legacy = false)
         if (isNew)
             Save(manifest, "create");
         var firstEntry = manifest.Files.Count == 0;
-        var partial = target + PartialSuffix;
+        var partial = target + "." + Guid.NewGuid().ToString("N") + PartialSuffix;
+        var partialCreated = false;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -240,16 +243,21 @@ internal sealed class BackupStore(string root, bool legacy = false)
             var size = new FileInfo(source).Length;
             try
             {
-                File.Copy(source, partial, overwrite: true);
-                using (var check = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                    check.Flush(flushToDisk: true);
+                using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    partialCreated = true;
+                    input.CopyTo(output);
+                    output.Flush(flushToDisk: true);
+                }
                 if (!string.Equals(AtomicFile.Sha256(partial), originalHash, StringComparison.Ordinal))
                     throw new IOException($"backup of {rel} does not match the original");
                 File.Move(partial, target, overwrite: true);
             }
             catch
             {
-                AtomicFile.TryDelete(partial);
+                if (partialCreated)
+                    AtomicFile.TryDelete(partial);
                 throw;
             }
 
@@ -437,7 +445,6 @@ internal sealed class BackupStore(string root, bool legacy = false)
         var manifest = ManifestPath(modDir);
         if (File.Exists(manifest))
             File.Delete(manifest);
-        AtomicFile.TryDelete(manifest + AtomicFile.TempSuffix);
         if (!Directory.EnumerateFileSystemEntries(dir).Any())
             Directory.Delete(dir);
         return true;
@@ -478,30 +485,8 @@ internal sealed class BackupStore(string root, bool legacy = false)
 
     public long TotalBytes() => List().Sum(b => b.Bytes);
 
-    /// <summary>Removes ".partial" copies left by an interrupted backup, looking only in the files/ folder of each of
-    /// DataCompressor's own backups (the only place the store writes them). Nothing else is ever touched here.</summary>
-    public int CleanPartials()
-    {
-        if (!Directory.Exists(Root))
-            return 0;
-        var removed = 0;
-        foreach (var dir in Directory.EnumerateDirectories(Root))
-        {
-            var name = Path.GetFileName(dir);
-            if (!ModScanner.IsPlainFolderName(name) || Read(name).State != State.Ours)
-                continue;
-            var files = Path.Combine(dir, "files");
-            if (!Directory.Exists(files) || PathSafety.LinkBelow(Root, files) is not null)
-                continue;
-            foreach (var file in Directory.EnumerateFiles(files, "*" + PartialSuffix, SearchOption.AllDirectories))
-            {
-                AtomicFile.TryDelete(file);
-                removed++;
-            }
-        }
-
-        return removed;
-    }
+    /// <summary>Interrupted files have no durable ownership proof; leave them alone.</summary>
+    public int CleanPartials() => 0;
 
     /// <summary>The oldest backups to forget, oldest first, until the rest fit in <paramref name="capBytes"/>.</summary>
     public static List<BackupSummary> PickPrune(IEnumerable<BackupSummary> backups, long capBytes)
