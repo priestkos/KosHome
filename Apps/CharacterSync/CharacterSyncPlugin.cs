@@ -71,8 +71,9 @@ public sealed class CharacterSyncPlugin : IKosApp
         if (outcome.BackupFailed)
         {
             this.Status = StatusBackupFailed;
-            Notify(NotificationType.Error, "Sync off: backup failed",
-                   "Character Sync could not back up the character data files and syncs nothing this session. Details are in /xllog.");
+            if (settings.IsEnabled) // the status line always says it; the toast is only for users who turned syncing on
+                Notify(NotificationType.Error, "Sync off: backup failed",
+                       "Character Sync could not back up the character data files and syncs nothing this session. Details are in /xllog.");
             return;
         }
 
