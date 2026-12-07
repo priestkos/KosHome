@@ -19,7 +19,9 @@ jobs:
       contents: write # push the pin commit
       issues: write # open or read blocked issues
       actions: write # dispatch Build
-    uses: priestkos/KosLib/.github/workflows/pin-bump.yml@492c68823cf09b039b47a9841256ba4377e7b976 # KosLib main at pin time
+    # Pinned to a reviewed KosLib commit (it runs with write access). KosLib has no tags, so Dependabot cannot bump
+    # this: when KosLib's pin-bump.yml changes, update the SHA by hand to the KosLib main commit that carries it.
+    uses: priestkos/KosLib/.github/workflows/pin-bump.yml@dbd72e07ec981ad42f70093314036812e8344768 # KosLib main 2026-12-07
     with:
       project: KosHome.csproj
       test-command: ./tests/run-all.ps1
