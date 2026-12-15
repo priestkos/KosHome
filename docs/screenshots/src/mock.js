@@ -11,6 +11,7 @@
     { id: "DataCompressor", name: "DataCompressor", summary: "Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces.", commands: "/dcomp", settings: true },
     { id: "FrontlineAdvisor", name: "FrontlineAdvisor", summary: "Who is winning, who to hit, who is about to matter.", commands: "/fla", settings: true },
     { id: "GateAlert", name: "Gate Alert", summary: "Yells at you the moment your GATE opens in the Gold Saucer.", commands: "/gatealert, /gatetest", settings: true },
+    { id: "InventorySearchBar", name: "Inventory Search Bar", summary: "A search box on your inventory, saddlebag, retainer and armoury windows; what doesn't match goes dark.", commands: "/isb", settings: true },
     { id: "KeyLock", name: "KeyLock", summary: "Moves movement off WASD and jump off Space on demand, and puts them back.", commands: "/keylock", settings: false },
     { id: "NameplateOffset", name: "Nameplate Offset", summary: "Raise or lower the nameplate above a character's head.", commands: "/npoffset", settings: false },
     { id: "OceanFishing", name: "Ocean Fishing", summary: "Both ships' next voyage and what it's worth; on the boat, what bites, on what, right now.", commands: "/ofish", settings: true },
@@ -175,7 +176,7 @@
     const pct = opts.opacity ?? 85;
     const grabX = ((pct - 20) / (100 - 20)) * (240 - 12); // SliderFloat(Opacity, MinOpacity*100 .. 100)
     const quick = APPS.map((a) => `<div class="check${st.quick.includes(a.id) ? " on" : ""}"><span class="box"></span><img src="${icon(a.id)}"><span>${esc(a.name)}</span></div>`).join("");
-    // The settings page scrolls (##page has default flags); with twelve apps the shortcut list runs past the tablet.
+    // The settings page scrolls (##page has default flags); with thirteen apps the shortcut list runs past the tablet.
     return tablet({ ...opts, scroll: true, toast: st.toast },
       section("Window", "01") +
       `<div class="row"><div class="slider"><span class="grab" style="left:${grabX}px"></span>${pct}%</div><span>Opacity</span><span class="help">(?)</span></div>` +
@@ -186,7 +187,7 @@
       section("Quick launcher", "03") +
       `<div class="disabled" style="margin-bottom:4px">The collapsed bar (the arrows, top left) shows these apps.</div>` +
       quick +
-      `<div style="margin-top:6px">${button("&#x21B6;", "Reset look")}</div>` + `<div class="scrollbar" style="height:${opts.thumb || 520}px"></div>`, "settings");
+      `<div style="margin-top:6px">${button("&#x21B6;", "Reset look")}</div>` + `<div class="scrollbar" style="height:${opts.thumb || 496}px"></div>`, "settings");
   }
 
   // ------------------------------------------------------------ app page (an app's window inside the tablet)
@@ -329,5 +330,20 @@
       `<div class="row">${btn("Settings")}${btn("Test alarm")}</div>`;
   }
 
-  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, dcompBody, ofishBody, icon, esc, section, sw, button, btn, check, combo };
+  // Apps/InventorySearchBar/Plugin.cs DrawMain with the default Configuration (Ctrl+F, ":" tags, " " between terms): the
+  // wrapped intro, one line per open window (Bags.Windows labels, in that table's order; matches once the term has
+  // SearchQuery.MinimumLength = 2 letters), Separator, Search syntax bullets, Settings.
+  function isbBody(open) {
+    const line = (o) => `${o.label}${o.focused ? " (focused)" : ""}: ${o.matches} match${o.matches === 1 ? "" : "es"}`;
+    return `<div class="wrap">Open an inventory window and press Ctrl+F to search it. Slots that don't match go dark; every open inventory, saddlebag, retainer and armoury window is searched at once.</div>` +
+      `<div style="height:4px"></div>` +
+      open.map((o) => `<div style="line-height:var(--line)">${esc(line(o))}</div>`).join("") +
+      `<div class="sep" style="margin-top:4px"></div>` +
+      `<div style="line-height:var(--line)">Search syntax</div>` +
+      [`potion - names containing "potion" (at least 2 letters)`, `t:ingredient   j:blm   trade:yes`, `l:90 (up to 90)   l:>=70   l:=100`,
+        `Several terms separated by " " must all match.`].map((b) => `<div class="bullet">${esc(b)}</div>`).join("") +
+      `<div class="row" style="margin-top:8px">${btn("Settings")}</div>`;
+  }
+
+  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, dcompBody, ofishBody, isbBody, icon, esc, section, sw, button, btn, check, combo };
 })();

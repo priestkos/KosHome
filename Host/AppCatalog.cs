@@ -16,6 +16,8 @@ internal static class AppCatalog
             pi => pi.Create<Apps.FrontlineAdvisor.Plugin>()),
         new("GateAlert", "Gate Alert", "Yells at you the moment your GATE opens in the Gold Saucer.", "/gatealert, /gatetest", true,
             pi => pi.Create<Apps.GateAlert.GateAlertPlugin>()),
+        new(Apps.InventorySearchBar.Plugin.AppId, "Inventory Search Bar", "A search box on your inventory, saddlebag, retainer and armoury windows; what doesn't match goes dark.", "/isb", true,
+            pi => pi.Create<Apps.InventorySearchBar.Plugin>()),
         new("KeyLock", "KeyLock", "Moves movement off WASD and jump off Space on demand, and puts them back.", "/keylock", false,
             pi => pi.Create<Apps.KeyLock.Plugin>()),
         new("NameplateOffset", "Nameplate Offset", "Raise or lower the nameplate above a character's head.", "/npoffset", false,

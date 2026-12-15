@@ -2,7 +2,7 @@
 
 # KosHome
 
-One home for the PriestKos plugin tools. Ten former standalone Dalamud plugins and two apps written for it live here
+One home for the PriestKos plugin tools. Ten former standalone Dalamud plugins and three apps written for it live here
 as **apps** you switch on and off from one window, laid out like a tablet: a home screen of app icons on frosted glass.
 
 `/koshome` · Dalamud API 15 · .NET 10
@@ -15,7 +15,7 @@ These images are **mock-ups** (HTML rendered to PNG). They are not real in-game 
 
 | | |
 | --- | --- |
-| ![Home mock-up](docs/screenshots/01-home.png) | **Home** — clock card, WorldClock14 widget, an icon per app that is on. Three apps are off and not shown; Gate Alert is dimmed (its old plugin is still loaded). |
+| ![Home mock-up](docs/screenshots/01-home.png) | **Home** — clock card, WorldClock14 widget, an icon per app that is on. Three apps are off and not shown; Gate Alert is dimmed (its old plugin is still loaded) (tablet resized wider). |
 | ![Apps page mock-up](docs/screenshots/02-apps-page.png) | **Apps page** — a switch per app, Open/Close, Settings, and why an app is not running. |
 | ![Home with every app off mock-up](docs/screenshots/03-home-all-off.png) | **Every app switched off** — Home shows only the hint. |
 | ![KosHome Settings mock-up](docs/screenshots/04-settings.png) | **KosHome Settings** — look, motion and the quick launcher's shortcuts. |
@@ -26,6 +26,7 @@ These images are **mock-ups** (HTML rendered to PNG). They are not real in-game 
 | ![Character Sync inside the tablet mock-up](docs/screenshots/09-app-charactersync.png) | **Character Sync** — the main character, whether syncing is active this session, backups and a switch per save file. |
 | ![DataCompressor inside the tablet mock-up](docs/screenshots/10-app-datacompressor.png) | **DataCompressor** — a scan, one mod's textures with their size now and after (the mask stays uncompressed), and a Compress... button per mod (tablet resized wider). |
 | ![Ocean Fishing inside the tablet mock-up](docs/screenshots/11-app-oceanfishing.png) | **Ocean Fishing** — both ships' next voyages with their stops and what each is worth. |
+| ![Inventory Search Bar inside the tablet mock-up](docs/screenshots/12-app-inventorysearchbar.png) | **Inventory Search Bar** — the open inventory windows and how many items match in each, the search syntax and Settings (tablet resized shorter); beside it, a plain stand-in inventory with the search box on top and the slots that don't match dimmed. |
 
 ### Mock-up video
 
@@ -44,6 +45,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | DataCompressor | Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces. |
 | FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
 | Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. Optional, off by default: also alert from the game's own GATE state (any client language), and a map link in the alert that flags the GATE — from the game's own marker when it is read, otherwise from a fixed position for that GATE (every GATE except Cliffhanger in Round Square; for Cliffhanger, English client only); both untested in a live client. |
+| Inventory Search Bar | A search box on top of your inventory, saddlebag, retainer and armoury windows; slots that don't match go dark, and tabs holding a match light up. Every open window is searched at once. Filters by name, type, job, equip level and tradable (`t:ingredient`, `j:blm`, `l:>=70`, `trade:yes`). See below. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head: separate heights for you (and you mounted), other players and NPCs; pick who it applies to (you, party, alliance, friends, other players, NPCs, optionally not your minion); settings per character if you want them. |
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
@@ -52,7 +54,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat (or as a Discord timestamp); an optional Eorzea time row; zones reorder by drag. |
 
 - **All apps start switched on.** Switching one off removes its commands and windows until it is back on.
-- **Home** has a clock card (local time, Eorzea time, "N of 12 running"), the WorldClock14 widget (click a zone to copy
+- **Home** has a clock card (local time, Eorzea time, "N of 13 running"), the WorldClock14 widget (click a zone to copy
   it for chat; buttons copy all, open the `/tz` converter and its settings) and an icon per app that is switched on. **Apps that are switched off are not
   shown on Home**; when every app is off, Home says "Every app is switched off. Switch them on in Apps (the dock)."
 - **Icons:** click to open the app, or to show it again when it is already open. A light under the name means its window is open; a dimmed icon with an orange dot
@@ -60,7 +62,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 - **Every app opens inside the tablet**, from an icon, a shortcut or its own command: a header with Home (the app stays
   open), its name and close, plus a tab per window when it has more than one (a main and a settings window). A window that throws stops drawing, with a
   Try again button.
-- **Two apps draw outside the tablet: FrontlineAdvisor and Ocean Fishing** (below). During a Frontline match FrontlineAdvisor's overlay names the
+- **Three apps draw outside the tablet: FrontlineAdvisor, Ocean Fishing and Inventory Search Bar** (below). During a Frontline match FrontlineAdvisor's overlay names the
   Grand Company to focus, docked to the right edge, whether the tablet is open or shut. Three sizes: Minimal (focus
   and match clock), Compact (plus score bars with points per minute and the reason) and Full (plus the threat, your
   posture and a map tip). Locked, it stays put and clicks pass through; unlocked, you drag it. An overlay that throws
@@ -69,6 +71,25 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 - **Dock:** Home, Apps (switch, Open/Close and Settings per app) and KosHome Settings.
 - **Quick launcher:** the arrows at the top left fold the tablet into a bar of shortcuts. A shortcut opens its app and
   unfolds the tablet; a shortcut to an app that is switched off switches it on first.
+
+### Inventory Search Bar
+
+Replaces the standalone InventorySearchBar plugin, rewritten from scratch after reading how it works
+(see *Where four apps came from*). It hooks nothing and sends nothing. The only thing it changes in the game is how
+bright inventory slots and tabs are drawn, and it puts them back as soon as the search ends or the app stops.
+
+- **Open an inventory window and press Ctrl+F** (the hotkey is a setting). A search box appears on top of the window.
+  Type two letters or more: slots that don't match go dark. With *Show the bar only after the hotkey* off, the box is
+  always on the open window.
+- **Every open window is searched at once:** inventory (all three sizes), saddlebag, retainer (both sizes) and the
+  armoury chest's current tab. The box sits on the window that has focus. Slots follow the game's own sort order.
+- **Search syntax:** a bare word searches names. `type:` / `t:` (item category), `job:` / `j:`, `level:` / `l:`
+  (`l:90` means up to 90; `l:>=70`, `l:<50`, `l:=100`) and `tradable:` / `trade:` (`yes` / `no`) pick one filter.
+  Words separated by a space must all match. Tags, separators and which filters need their tag are settings.
+- **The hotkey is kept from the game** unless *Let the hotkey reach the game too* is on, and it does nothing while you
+  type in chat or in a Dalamud text box.
+- **Settings import:** on first start it reads the old plugin's `pluginConfigs/InventorySearchBar/Settings.json` once
+  (never writes it): hotkey, behaviour, colours, width, per-window bar positions and filter tags.
 
 ### Ocean Fishing
 
@@ -189,7 +210,7 @@ started on the game's thread; a texconv process left running on cancel or unload
 
 KosHome is one Dalamud plugin. Each app is the old plugin's code under `Apps/<Name>`, built through Dalamud's
 `Create<T>()` so its services are injected as before. KosHome draws the apps' windows inside the tablet, and an app's
-on-screen overlay (FrontlineAdvisor's and Ocean Fishing's) outside it, every frame.
+on-screen overlay (FrontlineAdvisor's, Ocean Fishing's and Inventory Search Bar's) outside it, every frame.
 
 ### Moving from the standalone plugins
 
@@ -217,6 +238,7 @@ workflow moves the pin to KosLib's latest `main` once the build and tests pass, 
 | `/fla` | FrontlineAdvisor details window; `on`, `off`, `overlay [on\|off\|lock\|unlock\|minimal\|compact\|full]`, `team <mael\|adder\|flame\|auto>`, `map <name\|auto>`, `probe`, `dump`, `test`, `config` |
 | `/gatealert` | Gate Alert; `on`, `off`, `test [GATE name]`, `probe` (print the game's GATE state, local only) |
 | `/gatetest [GATE name]` | Fire a test GATE alert |
+| `/isb` | Inventory Search Bar settings |
 | `/keylock` | KeyLock: swap movement to the arrow keys and clear Space from Jump, or restore when swapped; `on`, `off`/`restore`, `status` |
 | `/npoffset [yalms \| toggle]` | Nameplate Offset; a number sets your height (−1.5 to 3; `0` resets; `0,35` works too) and confirms it in chat; `toggle` switches it off and on, keeping your heights |
 | `/ofish` | Ocean Fishing voyage list; `mode boat\|always\|every [minutes]\|off`, `lock`, `unlock`, `short`, `full`, `alarm [on\|off\|test]`, `probe`, `config` |
@@ -261,17 +283,18 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 
 ## Tests
 
-A host xUnit suite (79 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan, old Quill14 settings) and thirteen app suites: xUnit for Calc14 (194) and Quill14 (166);
+A host xUnit suite (81 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
+defaults, version label, no-network scan, old Quill14 settings) and fourteen app suites: xUnit for Calc14 (194) and Quill14 (166);
 console checks for Character Sync (117), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
 checks, per-mod backups and restore, foreign folders left alone, links refused, resumable restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
-FrontlineAdvisor (185), GateAlert (224), KeyLock (65),
+FrontlineAdvisor (185), GateAlert (224), Inventory Search Bar (93: search syntax, tags, level and tradable filters,
+display-order hit maps, old settings import incl. this machine's file read in place), KeyLock (65),
 Nameplate Offset (113), Ocean Fishing (173: the schedule against route.py for 301 departures per ship, card timing,
 alarm, worth-boarding tags, fish tabs, spectral clock, layout, the added hooksets), VenueLedger (572), WorldClock14 (759,440) and
-Aetherpath (logic and maths). All fourteen run in CI before the build.
+Aetherpath (logic and maths). All fifteen run in CI before the build.
 
 ```
-powershell -File tests/run-all.ps1    # 14 test projects
+powershell -File tests/run-all.ps1    # 15 test projects
 ```
 
 ## Limits
@@ -298,9 +321,12 @@ powershell -File tests/run-all.ps1    # 14 test projects
   converter. Whether the game accepts a BC texture whose size is not a multiple of 4 is not tested; DataCompressor
   never makes one. Normal maps are kept as they are by default; BC7 for them is your call. Masks are never compressed.
   The backup-folder picker (Dalamud's file dialog) is not tried in game.
+- Inventory Search Bar is not verified in game yet. Which grid addon each window size draws a page in, the tab node
+  positions (kept from the original plugin) and the armoury tab reading are the parts a patch can break; the app
+  window lists each open window with its match count to compare against what you see.
 - The no-network test scans KosHome.dll only, not the bundled Penumbra API library.
 
-## Where three apps came from
+## Where four apps came from
 
 Kept so the originals can be checked for new features, or for fixes after a game update.
 
@@ -308,6 +334,7 @@ Kept so the originals can be checked for new features, or for fixes after a game
 |---|---|---|---|---|
 | Character Sync | [Dalamud.CharacterSync](https://github.com/goaaats/Dalamud.CharacterSync) by goaaats, continued in the forks [reiichi001](https://github.com/reiichi001/Dalamud.CharacterSync) and [Xpahtalo](https://github.com/Xpahtalo/Dalamud.CharacterSync) (the active one) | none stated | started as a port of priestkos's fixed fork of Xpahtalo's `2a9f15e` (2.1.1.2), then partly rewritten clean-room from a behaviour spec without reading the original; 24 of 232 code lines still match it (settings names and defaults kept so saved settings load, plus a few button labels) | a patch moves `FileInterface.OpenFile` or changes which `.DAT` files hold what; Xpahtalo's Dec 2026 hotfix commits (`e756d24`..`9c284d5`) are already covered here |
 | DataCompressor | [AetherPress](https://github.com/ShaalaXIV/AetherPress) by ShaalaXIV | MIT | rewritten from AetherPress 1.3.8 (`9bb22cf`); no code used | Penumbra's API or texture formats change, or AetherPress adds a feature |
+| Inventory Search Bar | [InventorySearchBar](https://github.com/Tischel/InventorySearchBar) by Tischel, continued in the fork [caitlyn-gg](https://github.com/caitlyn-gg/InventorySearchBar) | AGPL-3.0 | written from scratch from its behaviour; no code or icon used, and no CriticalCommonLib (the sort order is read from the game's `ItemOrderModule`). Kept from it as plain numbers: the tab node positions, the bar's default offsets and height on each window, the slot and tab brightness values, and its settings file's key names (to import them) | a patch changes an inventory window's layout (tab nodes, grid addons) |
 | Ocean Fishing | [DistantSeas](https://github.com/NotNite/DistantSeas) by NotNite | AGPL-3.0 | written from scratch on the user's own route data; no code used | a patch adds routes, fish or spots, or changes the boat's game state |
 
 ## Not planned for now

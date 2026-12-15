@@ -256,3 +256,18 @@ body { position: relative; }
 .itable.of { table-layout: fixed; }
 .itable.of td { white-space: normal; padding: 4px 6px; }
 .itable.of .wrap { margin-bottom: 0; }
+
+/* ImGui.BulletText: a small filled circle, then the text at the indent (white-space kept: the syntax line uses runs of spaces). */
+.bullet { position: relative; padding-left: 20px; line-height: var(--line); white-space: pre; }
+.bullet::before { content: ""; position: absolute; left: 7px; top: calc(var(--line) / 2 - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+/* A plain mock-up of an inventory window (not the game's UI), to show what the search does. */
+.fake-inv { position: absolute; box-sizing: content-box; width: 316px; padding: 10px 12px 12px; border-radius: 10px; background: rgba(28, 26, 24, 0.92); border: 1px solid rgba(200, 180, 140, 0.35); box-shadow: 0 8px 24px rgba(0,0,0,0.5); color: #e8e0d0; }
+.fake-inv .ttl { font-size: 13px; opacity: 0.8; height: 20px; line-height: 20px; margin-bottom: 8px; }
+.fake-inv .bar { position: absolute; top: 10px; height: 20px; width: 100px; background: rgb(26,26,26); color: #fff; font-size: 13px; line-height: 20px; padding: 0 4px; box-sizing: border-box; }
+.fake-inv .tabsrow { display: flex; gap: 4px; margin-bottom: 8px; }
+.fake-inv .ftab { width: 26px; height: 18px; border-radius: 4px; background: rgba(150,140,120,0.45); filter: brightness(0.75); }
+.fake-inv .ftab.lit { filter: brightness(1.6); }
+.fake-inv .slots { display: grid; grid-template-columns: repeat(7, 40px); gap: 6px; }
+.fake-inv .slot { width: 40px; height: 40px; border-radius: 6px; background: linear-gradient(135deg, #6d6a64, #3b3936); border: 1px solid rgba(255,255,255,0.12); }
+.fake-inv .slot.item { background: linear-gradient(135deg, #b9a37a, #6d5c3d); }
+.fake-inv .slot.dark { filter: brightness(0.2); }

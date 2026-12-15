@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compiles the app's Dalamud-free core (query parsing and matching, the per-bag hit map, the old-settings import)
+       and its Configuration, with no Dalamud and no game. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>InventorySearchBar.Tests</AssemblyName>
+    <RootNamespace>InventorySearchBar.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../Apps/InventorySearchBar/Configuration.cs" Link="Configuration.cs" />
+    <Compile Include="../../Apps/InventorySearchBar/Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+</Project>

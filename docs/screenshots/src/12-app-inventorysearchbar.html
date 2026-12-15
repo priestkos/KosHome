@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mock-up: Inventory Search Bar inside the tablet</title>
+    <link rel="stylesheet" href="common.css" />
+  </head>
+  <body>
+    <div class="game-backdrop"></div>
+    <div class="mockup-banner">Mock-up</div>
+    <div class="scene-label">Inventory Search Bar (/isb) inside the tablet: open windows and their matches, the search syntax (tablet resized shorter)</div>
+    <div id="root"></div>
+    <div class="note" style="top: 90px; left: 640px; max-width: 420px"><b>Inventory Search Bar</b> &mdash; open an inventory and press <b>Ctrl+F</b>: a search box appears on top of the window, and every slot that doesn't match goes dark in each open inventory, saddlebag, retainer and armoury window at once. The tablet lists the open windows and how many items match in each. <code>/isb</code> opens the settings (General, Look, Filters).</div>
+    <div id="inv"></div>
+    <script src="mock.js"></script>
+    <script>
+      // A plain stand-in for the game's inventory window (not the real client UI): the bar (BarWidth 100, BarBackground
+      // 0.1 grey, hint "Search") at the top, 20 px right of centre (OffsetInventory); slots that don't match at
+      // Bags.Dim (20 of 100), the tab whose page has a hit lit (LightTabs).
+      const lit = new Set([2, 3, 4, 9, 10, 11, 12, 16, 17, 23, 24, 30]);
+      const items = new Set([...lit, 0, 1, 5, 6, 7, 8, 13, 14, 15, 18, 19, 20, 21, 22, 25, 26, 27, 28]);
+      const slots = Array.from({ length: 35 }, (_, i) => `<div class="slot${items.has(i) ? " item" : ""}${lit.has(i) ? "" : " dark"}"></div>`).join("");
+      document.getElementById("inv").innerHTML =
+        `<div class="fake-inv" style="left:700px;top:290px">
+          <div class="ttl">Inventory</div>
+          <div class="bar" style="left:${(316 + 24) / 2 - 50 + 20}px">potion</div>
+          <div class="tabsrow"><span class="ftab lit"></span><span class="ftab"></span><span class="ftab"></span><span class="ftab"></span></div>
+          <div class="slots">${slots}</div>
+        </div>
+        <div class="note" style="left:700px;top:600px;max-width:340px">A plain stand-in for an inventory window, not the game's UI.</div>`;
+      // Bags.Update order: Inventory before Saddlebag; the focused window gets the bar.
+      document.getElementById("root").innerHTML = KH.appPage({ left: 110, top: 30, height: 420, wallpaper: true }, "InventorySearchBar",
+        KH.isbBody([{ label: "Inventory", focused: true, matches: 12 }, { label: "Saddlebag", focused: false, matches: 2 }]),
+        ["Inventory Search Bar", "Inventory Search Bar settings"], 0);
+    </script>
+  </body>
+</html>

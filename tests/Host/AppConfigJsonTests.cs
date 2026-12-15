@@ -149,8 +149,8 @@ public class AppConfigJsonTests
                   .Select(a => new object[] { a.Id });
 
     [Fact]
-    public void TenOfTwelveAppsHaveConfigurationClasses() =>
-        Assert.Equal((12, 10), (AppCatalog.All.Length, Apps().Count()));
+    public void ElevenOfThirteenAppsHaveConfigurationClasses() =>
+        Assert.Equal((13, 11), (AppCatalog.All.Length, Apps().Count()));
 
     [Theory]
     [MemberData(nameof(Apps))]

@@ -36,10 +36,10 @@
 
       const beats = [
         { start: 0.0, end: 2.9, caption: "Home: the clock card, the WorldClock14 widget and every app that is switched on",
-          html: KH.home(at, S),
+          html: KH.home({ ...at, width: 500 }, S), // 500 wide: five columns, so the nine icons fit in two rows
           note: "FrontlineAdvisor, Nameplate Offset and VenueLedger are switched off, so Home leaves them out." },
         { start: 2.5, end: 5.4, caption: "Apps page: a switch per app; an app switched off leaves Home",
-          html: KH.appsPage({ ...at, thumb: 235 }, { ...S, toast: { id: "VenueLedger", text: "switched off" } }), scroll: 684, // the bottom of the list: Ocean Fishing to WorldClock14
+          html: KH.appsPage({ ...at, thumb: 215 }, { ...S, toast: { id: "VenueLedger", text: "switched off" } }), scroll: 803, // the bottom of the list: Ocean Fishing to WorldClock14
           note: "The island says what just happened: VenueLedger switched off." },
         { start: 5.0, end: 7.9, caption: "Tap an icon: the app opens inside the tablet",
           html: KH.appPage({ ...at, toast: { id: "Calc14", text: "opened" } }, "Calc14",
