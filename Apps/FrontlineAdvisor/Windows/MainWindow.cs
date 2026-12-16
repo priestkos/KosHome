@@ -72,6 +72,9 @@ public sealed class MainWindow : Window, IDisposable
         DrawStandings(analysis);
 
         ImGui.Spacing();
+        if (plugin.PlayCall is { } play)
+            DrawPanel($"NOW: {play.Tag}", play.Line, Overlay.PlayColour(play.Kind));
+
         DrawPanel(briefing.FocusTitle, briefing.FocusBody, Accent);
         DrawPanel(briefing.ThreatTitle, briefing.ThreatBody, ThreatColour);
 
@@ -113,7 +116,7 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.Spacing();
             ImGui.TextWrapped("The overlay and this board fill in on their own once a match starts.");
             ImGui.Spacing();
-            ImGui.TextWrapped("/fla team mael | adder | flame adds your 1st/2nd/3rd posture. /fla dump shows what is being read.");
+            ImGui.TextWrapped("Your company is read from the game each match; /fla team mael | adder | flame sets it by hand if the reading is wrong. /fla probe and /fla dump show what is being read.");
         }
 
         ImGui.Spacing();
@@ -156,7 +159,7 @@ public sealed class MainWindow : Window, IDisposable
             using (ImRaii.PushColor(ImGuiCol.Text, teamColour))
             {
                 var mark = isLeader ? "\u25b2 " : "  ";
-                var you = myTeam == row.Team ? " \u00b7 you" : string.Empty;
+                var you = myTeam == row.Team ? (plugin.LocalTeamDetected ? " \u00b7 you (read)" : " \u00b7 you") : string.Empty;
                 ImGui.TextUnformatted($"{mark}{row.Team.Name()}{you}");
             }
 

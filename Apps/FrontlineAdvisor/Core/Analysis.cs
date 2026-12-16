@@ -36,6 +36,9 @@ public enum FocusBasis
 
     /// <summary>The plain score leader (no map target or no measurable rate yet).</summary>
     Leader,
+
+    /// <summary>Your own company leads (or is on course to win): the call is the best of the other two.</summary>
+    Challenger,
 }
 
 /// <summary>The whole picture at one instant.</summary>
@@ -53,7 +56,9 @@ public sealed record MatchAnalysis(
     IReadOnlyDictionary<GrandCompanyTeam, double?> EtaCatchLeaderMinutes,
     double? TimeLeftMinutes = null,
     FocusBasis Basis = FocusBasis.None,
-    IReadOnlyDictionary<GrandCompanyTeam, int>? ProjectedAtEnd = null)
+    IReadOnlyDictionary<GrandCompanyTeam, int>? ProjectedAtEnd = null,
+    GrandCompanyTeam? MyTeam = null,
+    IReadOnlyDictionary<GrandCompanyTeam, int>? RecentLoss = null)
 {
     public TeamRate Row(GrandCompanyTeam team) => Standings.First(s => s.Team == team);
 
@@ -75,13 +80,22 @@ public static class Analyzer
     /// <summary>Below this, a window cannot produce a meaningful slope.</summary>
     public const double MinWindowSpanSeconds = 8.0;
 
+    /// <summary>How far back <see cref="MatchAnalysis.RecentLoss"/> looks: the last few clashes, not the whole match.</summary>
+    public const double LossWindowSeconds = 20.0;
+
+    /// <param name="myTeam">
+    /// Your own company, when known. It is never named as the focus or the threat: when you lead, the focus is the
+    /// strongest of the other two. Null keeps the absolute calls (every company is a candidate).
+    /// </param>
     public static MatchAnalysis Analyze(
         ScoreSample current,
         IReadOnlyList<ScoreSample> history,
         FrontlineMap? map,
         double windowSeconds,
-        double? timeLeftMinutes = null)
+        double? timeLeftMinutes = null,
+        GrandCompanyTeam? myTeam = null)
     {
+        var others = Teams.All.Where(t => t != myTeam).ToList();
         // A non-positive or non-finite clock is no reading, not "the match is over".
         if (timeLeftMinutes is { } tl && (double.IsNaN(tl) || double.IsInfinity(tl) || tl <= 0)) timeLeftMinutes = null;
 
@@ -101,8 +115,8 @@ public static class Analyzer
         var tied = topTeams.Count > 1;
         var leader = tied ? (GrandCompanyTeam?)null : topTeams[0];
 
-        // The threat is whoever is scoring fastest; a tie goes to the higher score.
-        var fastest = Teams.All
+        // The threat is whoever is scoring fastest (never your own company); a tie goes to the higher score.
+        var fastest = others
             .OrderByDescending(t => rate[t])
             .ThenByDescending(t => current[t])
             .First();
@@ -145,7 +159,8 @@ public static class Analyzer
         var basis = FocusBasis.None;
         if (map is not null)
         {
-            var candidates = Teams.All
+            // Your own company is never a candidate.
+            var candidates = others
                 .Where(t => etaWin[t] is not null && (timeLeftMinutes is null || etaWin[t]!.Value <= timeLeftMinutes.Value))
                 .OrderBy(t => etaWin[t]!.Value)
                 .ThenByDescending(t => current[t])
@@ -157,22 +172,37 @@ public static class Analyzer
             }
         }
 
-        if (imminent is null && projected is not null && Teams.All.Any(t => rate[t] >= 1.0))
+        if (imminent is null && projected is not null && others.Any(t => rate[t] >= 1.0))
         {
-            var ordered = Teams.All.OrderByDescending(t => projected[t]).ThenByDescending(t => current[t]).ToList();
+            var ordered = others.OrderByDescending(t => projected[t]).ThenByDescending(t => current[t]).ToList();
             // A projected dead heat names nobody: the call would flip on every poll.
-            if (projected[ordered[0]] > projected[ordered[1]])
+            if (ordered.Count == 1 || projected[ordered[0]] > projected[ordered[1]])
             {
                 imminent = ordered[0];
-                basis = FocusBasis.AheadAtTimeout;
+                basis = myTeam is not null && projected[myTeam.Value] >= projected[ordered[0]] ? FocusBasis.Challenger : FocusBasis.AheadAtTimeout;
             }
         }
 
-        if (imminent is null && leader is not null)
+        if (imminent is null && leader is not null && leader != myTeam)
         {
             imminent = leader;
             basis = FocusBasis.Leader;
         }
+
+        // You lead (or share the lead): the focus is whichever of the other two is closest behind you.
+        if (imminent is null && myTeam is not null && current[myTeam.Value] == top)
+        {
+            var best = others.OrderByDescending(t => current[t]).ThenByDescending(t => rate[t]).ToList();
+            if (best.Count == 1 || current[best[0]] > current[best[1]] || rate[best[0]] > rate[best[1]])
+            {
+                imminent = best[0];
+                basis = FocusBasis.Challenger;
+            }
+        }
+
+        var loss = new Dictionary<GrandCompanyTeam, int>();
+        foreach (var team in Teams.All)
+            loss[team] = RecentLossOf(history, team, current.TimeUtc, LossWindowSeconds);
 
         return new MatchAnalysis(
             current.TimeUtc,
@@ -188,7 +218,30 @@ public static class Analyzer
             EtaCatchLeaderMinutes: etaCatch,
             TimeLeftMinutes: timeLeftMinutes,
             Basis: basis,
-            ProjectedAtEnd: projected);
+            ProjectedAtEnd: projected,
+            MyTeam: myTeam,
+            RecentLoss: loss);
+    }
+
+    /// <summary>
+    /// Points a team lost over the trailing window: the sum of every drop between consecutive readings. Scores only
+    /// fall when the team's players are KO'd (Secure -10, Danshig Naadam -8), so this counts its recent deaths. It
+    /// undercounts when a death and a gain land inside the same one-second poll.
+    /// </summary>
+    public static int RecentLossOf(IReadOnlyList<ScoreSample> history, GrandCompanyTeam team, DateTime nowUtc, double windowSeconds)
+    {
+        var cutoff = nowUtc.AddSeconds(-windowSeconds);
+        var lost = 0;
+        ScoreSample? prev = null;
+        foreach (var s in history)
+        {
+            if (s.TimeUtc > nowUtc) break;
+            if (prev is not null && s.TimeUtc > cutoff && s[team] < prev[team])
+                lost += prev[team] - s[team];
+            prev = s;
+        }
+
+        return lost;
     }
 
     /// <summary>

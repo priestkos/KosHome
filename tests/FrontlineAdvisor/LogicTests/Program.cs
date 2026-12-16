@@ -25,6 +25,7 @@ internal static class Program
         Sections.TrackerSection();
         Sections.FullMatch();
         Sections.ReworkSection();
+        OwnTeamAndPlayTests.Run();
 
         Console.WriteLine();
         Console.WriteLine($"  {passed} passed, {failed} failed");

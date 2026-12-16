@@ -97,14 +97,43 @@ internal static unsafe class FrontlineReader
     }
 
     /// <summary>
-    /// Read-only probe for live team detection (not used for any decision yet). Prints the local player's
-    /// <c>Character.Battalion</c> and how many visible players carry each value. Whether Battalion is the Frontline team
-    /// is an inference to check in a match: three groups of players, with yours matching your company, would support it.
+    /// What team detection reads, from the object table only (no hooks): your <c>Battalion</c>, and how many of your
+    /// party/alliance members in view carry the same value. Called from the framework thread, where the table is live.
+    /// </summary>
+    internal static (int? Local, int AlliesSeen, int AlliesAgreeing) TeamInputs(IObjectTable objects)
+    {
+        var local = objects.LocalPlayer;
+        if (local is null || local.Address == 0) return (null, 0, 0);
+        int mine = ((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)local.Address)->Battalion;
+
+        int seen = 0, agree = 0;
+        foreach (var obj in objects)
+        {
+            if (obj is null || obj.ObjectKind != ObjectKind.Pc || obj.Address == 0 || obj.Address == local.Address) continue;
+            var c = (FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)obj.Address;
+            if (!c->IsPartyMember && !c->IsAllianceMember) continue;
+            seen++;
+            if (c->Battalion == mine) agree++;
+        }
+
+        return (mine, seen, agree);
+    }
+
+    /// <summary>Your enlisted Grand Company (1 Maelstrom, 2 Twin Adder, 3 Immortal Flames; 0 none). Probe output only.</summary>
+    internal static int EnlistedGrandCompany()
+    {
+        var ps = FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState.Instance();
+        return ps == null ? -1 : ps->GrandCompany;
+    }
+
+    /// <summary>
+    /// Read-only probe for live team detection. Prints the local player's <c>Character.Battalion</c>, the allies that
+    /// agree with it, how many visible players carry each value, and the team that reading maps to - compare the last
+    /// with the company the game shows you in the match.
     /// </summary>
     internal static string Probe(IObjectTable objects)
     {
-        var local = objects.LocalPlayer;
-        var mine = local is null ? "none" : ((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)local.Address)->Battalion.ToString();
+        var (mine, seen, agree) = TeamInputs(objects);
 
         var counts = new SortedDictionary<int, int>();
         foreach (var obj in objects)
@@ -115,8 +144,11 @@ internal static unsafe class FrontlineReader
         }
 
         var groups = counts.Count == 0 ? "none" : string.Join(" ", counts.Select(kv => $"{kv.Key}={kv.Value}"));
+        var read = TeamDetect.Read(mine, seen, agree);
         var director = DirectorAddress();
-        return $"battalion you={mine}; visible players by battalion: {groups}; clockRaw={ContentTimeLeftRaw(director):0.0} timeMax={ContentTimeMax(director)}";
+        return $"battalion you={(mine?.ToString() ?? "none")} -> {(read?.Name() ?? "no team")}; allies agreeing {agree}/{seen}; " +
+               $"visible players by battalion: {groups}; enlisted GC={EnlistedGrandCompany()}; " +
+               $"clockRaw={ContentTimeLeftRaw(director):0.0} timeMax={ContentTimeMax(director)}";
     }
 
     /// <summary>

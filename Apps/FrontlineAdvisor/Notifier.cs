@@ -51,6 +51,7 @@ public sealed class Notifier(IChatGui chatGui, IToastGui toastGui, IPluginLog lo
         NoticeKind.FirstLead => "FIRST LEAD",
         NoticeKind.EmergingThreat => "THREAT",
         NoticeKind.WinImminent => "WIN CLOSE",
+        NoticeKind.PlayCall => "CALL",
         _ => "NOTICE",
     };
 }

@@ -41,7 +41,9 @@ public static class Advisor
         var focusTitle = calls.Focus is null ? "FOCUS" : $"FOCUS: {calls.Focus.Value.Name()}";
         var focusBody = calls.Focus is null
             ? calls.Reason
-            : $"{Capitalise(calls.Reason)}. Deny their objectives; hit them only while they fight the third team.";
+            : a.Basis == FocusBasis.Challenger
+                ? $"{Capitalise(calls.Reason)}. You lead: deny their objectives, avoid open brawls, stay spread."
+                : $"{Capitalise(calls.Reason)}. Deny their objectives; hit them only while they fight the third team.";
 
         var threatTitle = a.Threat is null ? "THREAT" : $"THREAT: {a.Threat.Value.Name()}";
         var threatBody = calls.ThreatLine ?? "Nobody is scoring yet.";
@@ -73,6 +75,12 @@ public static class Advisor
 
     private static string Reason(MatchAnalysis a, GrandCompanyTeam focus)
     {
+        if (a.MyTeam is { } me && (a.Basis == FocusBasis.Challenger || a.Row(me).Score >= a.Row(focus).Score))
+        {
+            var behind = a.Row(me).Score - a.Row(focus).Score;
+            return behind > 0 ? $"your closest challenger, {behind:N0} behind you" : "level with you at the top";
+        }
+
         switch (a.Basis)
         {
             case FocusBasis.ReachesTarget when a.Map is not null && a.EtaWinMinutes.TryGetValue(focus, out var eta) && eta is not null:
@@ -97,7 +105,7 @@ public static class Advisor
 
         var line = $"{t.Name()} surging, +{rate:0}/min";
         if (a.EtaCatchLeaderMinutes.TryGetValue(t, out var eta) && eta is not null && a.Leader is not null)
-            line += $"; overtakes {a.Leader.Value.Brief()} in ~{FormatMinutes(eta.Value)}";
+            line += $"; overtakes {(a.Leader == a.MyTeam ? "you" : a.Leader.Value.Brief())} in ~{FormatMinutes(eta.Value)}";
         return line;
     }
 

@@ -10,6 +10,7 @@ public enum NoticeKind
     FirstLead,
     EmergingThreat,
     WinImminent,
+    PlayCall,
 }
 
 /// <summary>One thing worth saying out loud.</summary>
@@ -80,8 +81,13 @@ public sealed class MatchTracker
     /// </summary>
     public void ClearLatest() => Latest = null;
 
+    /// <summary>Seconds since the first reading of this match (0 before it). Underestimates after a mid-match reload.</summary>
+    public double ElapsedSeconds(DateTime nowUtc) => history.Count == 0 ? 0 : Math.Max(0, (nowUtc - startUtc).TotalSeconds);
+
     /// <summary>Record one reading and return anything that should be announced.</summary>
-    public List<Notice> Observe(ScoreSample sample, FrontlineMap? map, NotificationSettings settings, double? timeLeftMinutes = null)
+    /// <param name="myTeam">Your company when known: never called the focus, and its own lead/win is phrased as yours.</param>
+    public List<Notice> Observe(ScoreSample sample, FrontlineMap? map, NotificationSettings settings, double? timeLeftMinutes = null,
+        GrandCompanyTeam? myTeam = null)
     {
         if (history.Count == 0) startUtc = sample.TimeUtc;
 
@@ -91,7 +97,7 @@ public sealed class MatchTracker
         var keepFrom = sample.TimeUtc.AddSeconds(-Math.Max(settings.RateWindowSeconds * 5, 600));
         history.RemoveAll(s => s.TimeUtc < keepFrom);
 
-        var analysis = Analyzer.Analyze(sample, history, map, settings.RateWindowSeconds, timeLeftMinutes);
+        var analysis = Analyzer.Analyze(sample, history, map, settings.RateWindowSeconds, timeLeftMinutes, myTeam);
         Latest = analysis;
 
         var notices = new List<Notice>();
@@ -112,10 +118,13 @@ public sealed class MatchTracker
             {
                 firstLeadAnnounced = true;
                 var lead = analysis.Standings[0];
+                var mine = analysis.Leader == analysis.MyTeam;
                 notices.Add(new Notice(
                     NoticeKind.FirstLead,
                     analysis.Leader,
-                    $"{analysis.Leader.Value.Name()} takes the first lead on {lead.Score:N0}. Focus {analysis.Leader.Value.Name()}.",
+                    mine
+                        ? $"You ({analysis.Leader.Value.Name()}) take the first lead on {lead.Score:N0}. Stay spread."
+                        : $"{analysis.Leader.Value.Name()} takes the first lead on {lead.Score:N0}. Focus {analysis.Leader.Value.Name()}.",
                     Urgent: false));
             }
 
@@ -143,10 +152,13 @@ public sealed class MatchTracker
                 var second = now.Standings[1];
                 var gap = lead.Score - second.Score;
                 lastAnnouncedLeader = now.Leader;
+                var mine = now.Leader == now.MyTeam;
                 outp.Add(new Notice(
                     NoticeKind.LeadChange,
                     now.Leader,
-                    $"{now.Leader.Value.Name()} takes the lead on {lead.Score:N0}, {gap:N0} clear of {second.Team.Brief()}. Focus {now.Leader.Value.Name()}.",
+                    mine
+                        ? $"You ({now.Leader.Value.Name()}) take the lead on {lead.Score:N0}, {gap:N0} clear of {second.Team.Brief()}. Stay spread."
+                        : $"{now.Leader.Value.Name()} takes the lead on {lead.Score:N0}, {gap:N0} clear of {(second.Team == now.MyTeam ? "you" : second.Team.Brief())}. Focus {now.Leader.Value.Name()}.",
                     Urgent: true));
             }
         }
@@ -177,9 +189,13 @@ public sealed class MatchTracker
                 if (remaining > settings.WinImminentMargin) continue;
 
                 winImminentFired.Add(team);
-                var message = remaining <= 0
-                    ? $"{team.Name()} is at the win ({now.Map.Target:N0})."
-                    : $"{team.Name()} is {remaining:N0} from the win. Break their objective.";
+                var message = team == now.MyTeam
+                    ? remaining <= 0
+                        ? $"You ({team.Name()}) are at the win ({now.Map.Target:N0})."
+                        : $"You are {remaining:N0} from the win. Take objectives, avoid fights."
+                    : remaining <= 0
+                        ? $"{team.Name()} is at the win ({now.Map.Target:N0})."
+                        : $"{team.Name()} is {remaining:N0} from the win. Break their objective.";
                 outp.Add(new Notice(
                     NoticeKind.WinImminent,
                     team,

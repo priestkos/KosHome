@@ -44,6 +44,15 @@ public sealed class Plugin : IKosApp, IKosOverlay
     private FrontlineMap? activeMap;
     private DateTime lastReadUtc;
 
+    // Your company read from the game this match (Battalion), held steady by the latch; reset on every match.
+    private readonly TeamLatch teamLatch = new();
+    private GrandCompanyTeam? announcedTeam;
+    private bool probeLogged;
+
+    // Danshig Naadam: capture or fight, rebuilt each poll.
+    private readonly PlayCallAnnouncer playAnnouncer = new();
+    private PlayCall? playCall;
+
     public Plugin(
         IDalamudPluginInterface pluginInterface,
         ICommandManager commandManager,
@@ -101,7 +110,14 @@ public sealed class Plugin : IKosApp, IKosOverlay
 
     internal DateTime LastReadUtc => lastReadUtc;
 
-    internal GrandCompanyTeam? LocalTeam => configuration.ResolveLocalTeam();
+    /// <summary>Your company: the one named in settings, else the one read from the game this match, else unknown.</summary>
+    internal GrandCompanyTeam? LocalTeam => configuration.ResolveLocalTeam() ?? (activeMap is null ? null : teamLatch.Team);
+
+    /// <summary>True when <see cref="LocalTeam"/> came from the game rather than from settings.</summary>
+    internal bool LocalTeamDetected => configuration.ResolveLocalTeam() is null && activeMap is not null && teamLatch.Team is not null;
+
+    /// <summary>Danshig Naadam's capture/fight call for this poll, or null on other maps.</summary>
+    internal PlayCall? PlayCall => playCall;
 
     internal void SaveConfiguration()
     {
@@ -163,8 +179,16 @@ public sealed class Plugin : IKosApp, IKosOverlay
 
             lastReadUtc = now;
 
+            ReadTeam(now);
+
             var sample = ScoreSample.Of(now, snapshot.Maelstrom, snapshot.TwinAdder, snapshot.ImmortalFlames);
-            var notices = tracker.Observe(sample, map, configuration.ToNotificationSettings(), snapshot.TimeLeftMinutes);
+            var notices = tracker.Observe(sample, map, configuration.ToNotificationSettings(), snapshot.TimeLeftMinutes, LocalTeam);
+
+            playCall = tracker.Latest is { } latest
+                ? Plays.Naadam(latest, snapshot.BattleHigh, tracker.ElapsedSeconds(now) / 60.0)
+                : null;
+            if (configuration.AnnouncePlayCall && playAnnouncer.Observe(playCall, now, configuration.PlayCallCooldownSeconds) is { } call)
+                notices.Add(call);
 
             if (configuration.Enabled)
             {
@@ -194,6 +218,7 @@ public sealed class Plugin : IKosApp, IKosOverlay
     {
         activeMap = map;
         tracker.Reset(now);
+        ResetMatchState();
         log.Information($"[FrontlineAdvisor] entering {map.Display}.");
     }
 
@@ -203,7 +228,39 @@ public sealed class Plugin : IKosApp, IKosOverlay
         log.Information("[FrontlineAdvisor] leaving the Frontline match.");
         activeMap = null;
         tracker.Reset(DateTime.UtcNow);
+        ResetMatchState();
         if (dtrEntry is not null) dtrEntry.Shown = false;
+    }
+
+    private void ResetMatchState()
+    {
+        teamLatch.Reset();
+        announcedTeam = null;
+        probeLogged = false;
+        playAnnouncer.Reset();
+        playCall = null;
+    }
+
+    /// <summary>
+    /// Reads your company from the object table (read-only) and says once per match which one it found, so a wrong
+    /// reading is seen at once. Logs the full probe line once, 30 s in, so /xllog carries the evidence either way.
+    /// </summary>
+    private void ReadTeam(DateTime now)
+    {
+        var (local, seen, agree) = FrontlineReader.TeamInputs(objectTable);
+        var team = teamLatch.Observe(TeamDetect.Read(local, seen, agree));
+
+        if (!probeLogged && tracker.ElapsedSeconds(now) >= 30)
+        {
+            probeLogged = true;
+            log.Information("[FrontlineAdvisor] auto-probe " + FrontlineReader.Probe(objectTable));
+        }
+
+        if (team is null || team == announcedTeam) return;
+        announcedTeam = team;
+        log.Information($"[FrontlineAdvisor] team read from the game: {team.Value.Name()} (battalion {local}, allies agreeing {agree}/{seen}).");
+        if (configuration.ResolveLocalTeam() is null && configuration.Enabled)
+            MainInfo($"You are {team.Value.Name()} this match (read from the game). Wrong? Set it with /fla team mael|adder|flame; /fla probe shows what was read.");
     }
 
     private void WarnThrottled(string message)
@@ -317,7 +374,8 @@ public sealed class Plugin : IKosApp, IKosOverlay
     {
         if (value.Length == 0)
         {
-            MainInfo($"Your team is '{configuration.LocalTeam}'. Use: /fla team mael | adder | flame | auto");
+            var read = LocalTeamDetected ? $" (this match: {teamLatch.Team!.Value.Name()}, read from the game)" : string.Empty;
+            MainInfo($"Your team is '{configuration.LocalTeam}'{read}. Use: /fla team mael | adder | flame | auto");
             return;
         }
 
@@ -325,7 +383,7 @@ public sealed class Plugin : IKosApp, IKosOverlay
         {
             configuration.LocalTeam = "auto";
             SaveConfiguration();
-            MainInfo("Your team set to auto (advice is phrased in absolute terms).");
+            MainInfo("Your team set to auto: read from the game each match.");
             return;
         }
 

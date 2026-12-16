@@ -43,13 +43,13 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 | Calc14 | A fast, pretty calculator. Results show thousands separators; ± and Copy sit by the number; pressing `=` again repeats the last step (`5 + = =` gives 15); the history (last 100) and its panel switch are kept between sessions. |
 | Character Sync | Every character uses your main character's hotbars, macros, keybinds and settings. |
 | DataCompressor | Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces. |
-| FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. |
+| FrontlineAdvisor | Who to hit, on an overlay docked to the right during Frontline; who is winning and who is about to matter. Reads your own Grand Company from the game each match, so your company is never the focus or the threat. On Danshig Naadam it adds a CAPTURE / FIGHT / DENY / REGROUP call from the score flow. |
 | Gate Alert | Yells at you the moment your GATE opens in the Gold Saucer. When the attendant's start line names no GATE, the alert lists the three the 20-minute schedule can run then. Reminders stop when entries close or the GATE ends. English client wording checked against game data; other client languages are read from the game's own text but unverified in a live client. Optional, off by default: also alert from the game's own GATE state (any client language), and a map link in the alert that flags the GATE — from the game's own marker when it is read, otherwise from a fixed position for that GATE (every GATE except Cliffhanger in Round Square; for Cliffhanger, English client only); both untested in a live client. |
 | Inventory Search Bar | A search box on top of your inventory, saddlebag, retainer and armoury windows; slots that don't match go dark, and tabs holding a match light up. Every open window is searched at once. Filters by name, type, job, equip level and tradable (`t:ingredient`, `j:blm`, `l:>=70`, `trade:yes`). See below. |
 | KeyLock | Moves movement off WASD and jump off Space on demand, and puts them back. |
 | Nameplate Offset | Raise or lower the nameplate above a character's head: separate heights for you (and you mounted), other players and NPCs; pick who it applies to (you, party, alliance, friends, other players, NPCs, optionally not your minion); settings per character if you want them. |
 | Ocean Fishing | Both ships' next voyage with all three stops and what it is worth; on the boat, what bites, on what, right now. |
-| Quill14 | Roleplay posts: smart splitting, markup, templates and paced sending; a recent-tells picker, undo, plain quotes and a per-chunk timeline with resend. A yellow line above Send warns when a template put your last tell partner's name into a draft that will now go to someone else (a newer tell moved Reply, or the Tell is to another person); it only warns. |
+| Quill14 | Roleplay posts to Say, Emote (`/em`), Party, Tell or Reply: smart splitting, markup, templates and paced sending; a Scene chat list at the top of Write shows Say, `/em` and Party lines together (session only, cleared on logout; `/wave`-style emotes optional); a recent-tells picker, undo, plain quotes and a per-chunk timeline with resend. A yellow line above Send warns when a template put your last tell partner's name into a draft that will now go to someone else (a newer tell moved Reply, or the Tell is to another person); it only warns. |
 | VenueLedger | Every venue you know, on one clock. Favourites can alert you a set number of minutes before they open (off until you turn it on; a toast and/or a line in your own chat, nothing is sent). Each opening alerts once, even if you switch the app off and on or restart the game inside the warning time. Pick a venue's world from the game's public worlds, with a warning when it is on another data centre than yours. Import this app's own Export text, or listing lines like `Fri 9pm-1am EST`, through a preview that adds nothing and overwrites nothing until you tick it; zones that read more than one way (CST, MST, IST, BST, GMT, AEST) are refused, not guessed. Filter by open now, next 12 hours, favourites or tag; undo the last delete. Apartments and FC rooms are kept in the address and the export. Apartments copy a Lifestream command too (`/li [world] <district> w<ward> [subdivision ]apartment <n>`, apartment 1-99), in the form Lifestream's own `/li` address parser reads; an FC room's command goes to its house. |
 | WorldClock14 | A home-screen widget: your timezones live, one click to copy for chat (or as a Discord timestamp); an optional Eorzea time row; zones reorder by drag. |
 
@@ -65,7 +65,7 @@ A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, th
 - **Three apps draw outside the tablet: FrontlineAdvisor, Ocean Fishing and Inventory Search Bar** (below). During a Frontline match FrontlineAdvisor's overlay names the
   Grand Company to focus, docked to the right edge, whether the tablet is open or shut. Three sizes: Minimal (focus
   and match clock), Compact (plus score bars with points per minute and the reason) and Full (plus the threat, your
-  posture and a map tip). Locked, it stays put and clicks pass through; unlocked, you drag it. An overlay that throws
+  posture and a map tip). On Danshig Naadam, Compact and Full also show the capture/fight call under the focus. Locked, it stays put and clicks pass through; unlocked, you drag it. An overlay that throws
   is logged once and hidden until its app is switched off and on.
 - **The island** at the top briefly says "<App> opened", "switched on", "switched off" or "couldn't start".
 - **Dock:** Home, Apps (switch, Open/Close and Settings per app) and KosHome Settings.
@@ -284,10 +284,10 @@ dotnet build -c Release    # zip in bin/Release/KosHome/latest.zip
 ## Tests
 
 A host xUnit suite (81 tests: settings migration, type allowlist, animation maths, window tracking, quick launcher
-defaults, version label, no-network scan, old Quill14 settings) and fourteen app suites: xUnit for Calc14 (194) and Quill14 (166);
+defaults, version label, no-network scan, old Quill14 settings) and fourteen app suites: xUnit for Calc14 (194) and Quill14 (190);
 console checks for Character Sync (117), DataCompressor (246: tex header, roles, planner, mask rule, backup folder
 checks, per-mod backups and restore, foreign folders left alone, links refused, resumable restore, atomic writes, apply with a stand-in converter, new-install mode, settings import),
-FrontlineAdvisor (185), GateAlert (224), Inventory Search Bar (93: search syntax, tags, level and tradable filters,
+FrontlineAdvisor (257), GateAlert (224), Inventory Search Bar (93: search syntax, tags, level and tradable filters,
 display-order hit maps, old settings import incl. this machine's file read in place), KeyLock (65),
 Nameplate Offset (113), Ocean Fishing (173: the schedule against route.py for 301 departures per ship, card timing,
 alarm, worth-boarding tags, fish tabs, spectral clock, layout, the added hooksets), VenueLedger (572), WorldClock14 (759,440) and
@@ -302,8 +302,14 @@ powershell -File tests/run-all.ps1    # 15 test projects
 - Not verified in game for this README; the media are mock-ups drawn from the code.
 - App windows show only inside the tablet: closing or folding the tablet closes them. FrontlineAdvisor's overlay is the
   exception.
-- FrontlineAdvisor's match clock (`ContentTimeLeft`, read as seconds) and the `/fla probe` team reading
-  (`Character.Battalion`) are not checked in a match yet. Your team is still set by hand with `/fla team`.
+- FrontlineAdvisor's match clock (`ContentTimeLeft`, read as seconds) and its team reading are not checked in a match
+  yet. Your company is read from `Character.Battalion` (0 Maelstrom, 1 Twin Adder, 2 Immortal Flames, the numbering
+  PvpStats' results packet uses; that Battalion follows it is inferred, not verified) and is trusted only after three
+  readings in a row with at least 3 in 4 visible allies agreeing. It says once per match which company it read, logs
+  `/fla probe` 30 s in, and `/fla team` still overrides it.
+- The Danshig Naadam call is read from the scores, your rank, the clock and your Battle High: the game does not tell the
+  plugin which ovoos are active or where. Deaths are inferred from score drops (-8 each), which a gain in the same
+  second can hide. The Battle High III cut-off and the 24/16-point fight readings are this plugin's defaults.
 - Ocean Fishing is not verified in game. Its boat reads (route, stop, phase, time left, spectral flag, missions,
   points, bait, the Fisher's Intuition status, the fish-guide bits) come from FFXIVClientStructs and match what
   DistantSeas and AutoHook read, but whether the next-stop preview's zone index has already moved while sailing, whether
@@ -341,8 +347,8 @@ Kept so the originals can be checked for new features, or for fixes after a game
 
 Considered on 2026-12-03 and left out on purpose; each would widen what KosHome does in the game:
 
-- **Quill14: more channels.** Sending to `/em`, `/fc`, linkshells or cross-world linkshells. Quill14 sends to Say,
-  Party, Tell and Reply only.
+- **Quill14: more channels.** Sending to `/fc`, linkshells or cross-world linkshells. Quill14 sends to Say, Emote
+  (`/em`), Party, Tell and Reply.
 - **GateAlert: a sound.** Playing a game sound effect means calling a game function; the alert stays text and toast.
 - **Calc14: a market-tax helper.** The tax rates could not be confirmed from a reliable source.
 

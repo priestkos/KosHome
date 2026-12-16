@@ -18,6 +18,11 @@ public sealed class Configuration : IPluginConfiguration
     public bool AnnounceEmergingThreat { get; set; } = true;
     public bool AnnounceWinImminent { get; set; } = true;
 
+    /// <summary>Danshig Naadam: say it when the capture/fight call changes (it is always on the overlay).</summary>
+    public bool AnnouncePlayCall { get; set; } = true;
+
+    public int PlayCallCooldownSeconds { get; set; } = 30;
+
     // ---- how to announce ----
     public bool ShowInChat { get; set; } = true;
     public bool ShowToast { get; set; } = true;
@@ -40,7 +45,10 @@ public sealed class Configuration : IPluginConfiguration
     public int ThreatCooldownSeconds { get; set; } = 30;
 
     // ---- identity ----
-    /// <summary>Your Grand Company in the match, or "auto" (unknown). Auto phrases advice in absolute terms.</summary>
+    /// <summary>
+    /// Your Grand Company in the match, or "auto": read from the game each match (see <see cref="TeamDetect"/>).
+    /// A named company here overrides the reading.
+    /// </summary>
     public string LocalTeam { get; set; } = "auto";
 
     /// <summary>Force a map (a duty id, zone or campaign name) when auto-detection is wrong. "auto" is the default.</summary>
@@ -89,6 +97,7 @@ public sealed class Configuration : IPluginConfiguration
         WinImminentMargin = Math.Clamp(WinImminentMargin, 10, 2000);
         LeadChangeCooldownSeconds = Math.Clamp(LeadChangeCooldownSeconds, 0, 600);
         ThreatCooldownSeconds = Math.Clamp(ThreatCooldownSeconds, 0, 600);
+        PlayCallCooldownSeconds = Math.Clamp(PlayCallCooldownSeconds, 0, 600);
 
         LocalTeam ??= "auto";
         if (!string.Equals(LocalTeam, "auto", StringComparison.OrdinalIgnoreCase) && !Teams.TryParse(LocalTeam, out _))

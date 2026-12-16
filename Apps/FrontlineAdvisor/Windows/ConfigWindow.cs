@@ -63,6 +63,7 @@ public sealed class ConfigWindow : Window, IDisposable
         changed |= Checkbox("First lead", config.AnnounceFirstLead, v => config.AnnounceFirstLead = v, "Name whoever grabs the lead first.");
         changed |= Checkbox("Emerging threat", config.AnnounceEmergingThreat, v => config.AnnounceEmergingThreat = v, "A team starts scoring fast and will matter soon.");
         changed |= Checkbox("Win close", config.AnnounceWinImminent, v => config.AnnounceWinImminent = v, "A team is within a margin of the target.");
+        changed |= Checkbox("Capture / fight call", config.AnnouncePlayCall, v => config.AnnouncePlayCall = v, "Danshig Naadam: say it when the call changes between capturing ovoos, fighting for Battle High, denying claims and regrouping (at most every 30 s). The overlay shows it either way.");
 
         ImGui.Spacing();
         Section("How");
@@ -144,8 +145,8 @@ public sealed class ConfigWindow : Window, IDisposable
     private static bool TeamCombo(Configuration config)
     {
         var preview = string.Equals(config.LocalTeam, "auto", StringComparison.OrdinalIgnoreCase)
-            ? "auto (unknown)"
-            : config.ResolveLocalTeam()?.Name() ?? "auto (unknown)";
+            ? "auto (read from the game)"
+            : config.ResolveLocalTeam()?.Name() ?? "auto (read from the game)";
 
         ImGui.SetNextItemWidth(-1);
         var changed = false;
@@ -164,7 +165,7 @@ public sealed class ConfigWindow : Window, IDisposable
         }
 
         using (ImRaii.PushColor(ImGuiCol.Text, TextDim))
-            ImGui.TextWrapped("Pick your Grand Company for 1st/2nd/3rd posture wording. Auto keeps the advice absolute.");
+            ImGui.TextWrapped("Auto reads your company from the game at the start of each match and never tells you to focus yourself. Pick one only if the reading is wrong (/fla probe shows it); a picked company is used in every match.");
 
         return changed;
     }

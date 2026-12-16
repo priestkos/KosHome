@@ -139,7 +139,7 @@ internal sealed class Overlay : IDisposable
         var detail = config.OverlayDetail;
 
         // Header: label left, match clock right.
-        var label = isPreview ? "FOCUS  \u00b7  preview" : "FOCUS";
+        var label = isPreview ? "FOCUS  \u00b7  preview" : team is { } me ? $"FOCUS  \u00b7  you: {me.Brief()}" : "FOCUS";
         var clock = Advisor.FormatClock(a.TimeLeftMinutes);
         ImGui.TextColored(TextDim, label);
         ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.CalcTextSize(clock).X);
@@ -172,6 +172,16 @@ internal sealed class Overlay : IDisposable
         ImGui.PushStyleColor(ImGuiCol.Text, TextDim);
         ImGui.TextWrapped(c.Reason);
         ImGui.PopStyleColor();
+
+        // Danshig Naadam: capture or fight, in one line under the focus.
+        var play = isPreview ? null : plugin.PlayCall;
+        if (play is not null)
+        {
+            ImGui.Spacing();
+            ImGui.TextColored(PlayColour(play.Kind), play.Tag);
+            ImGui.SameLine();
+            Wrapped(play.Line, TextMain);
+        }
 
         ImGui.Spacing();
         DrawBars(a, c.Focus);
@@ -221,6 +231,14 @@ internal sealed class Overlay : IDisposable
             ImGui.Dummy(new Vector2(width, height));
         }
     }
+
+    internal static Vector4 PlayColour(PlayKind kind) => kind switch
+    {
+        PlayKind.Capture => new Vector4(0.45f, 0.85f, 0.50f, 1f),
+        PlayKind.Fight => new Vector4(0.95f, 0.44f, 0.44f, 1f),
+        PlayKind.Deny => ThreatColour,
+        _ => TextDim,
+    };
 
     private static void DrawUnlockedHint(Configuration config)
     {
