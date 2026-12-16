@@ -43,6 +43,14 @@ public sealed class Configuration : IPluginConfiguration
     public bool SpellCheck { get; set; } = true;
     public int ActiveDraft { get; set; }
 
+    // Write tab scene feed: Say, /em and Party in one list. Standard emotes (/wave …) are off: venues are full of them.
+    public bool SceneFeed { get; set; } = true;
+    public bool SceneSay { get; set; } = true;
+    public bool SceneEmote { get; set; } = true;
+    public bool SceneParty { get; set; } = true;
+    public bool SceneStandardEmotes { get; set; }
+    public int SceneFeedHeight { get; set; } = 150;
+
     /// <summary>Pulls hand-edited values back inside what the UI offers.</summary>
     public void Normalize()
     {
@@ -80,5 +88,6 @@ public sealed class Configuration : IPluginConfiguration
         Continuation ??= "";
         SpacingMs = Math.Clamp(SpacingMs, Outbox.MinSpacingMs, 10_000);
         ActiveDraft = Math.Clamp(ActiveDraft, 0, Drafts.Count - 1);
+        SceneFeedHeight = Math.Clamp(SceneFeedHeight, 60, 600);
     }
 }

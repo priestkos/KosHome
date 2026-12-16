@@ -44,6 +44,9 @@ public sealed class Plugin : IKosApp
 
     /// <summary>Q14-4: which last-tell partner a template named in each draft (session only), for the window's warning.</summary>
     public TemplateTellNames TellNames { get; } = new();
+
+    /// <summary>Say, /em and Party lines for the Write tab's scene feed (session only).</summary>
+    public SceneLog Scene { get; } = new();
     private readonly Debouncer autosave = new(2000);
     private bool probeRequested;
     private string lastTellRaw = "";
@@ -301,6 +304,15 @@ public sealed class Plugin : IKosApp
 
     private void OnChatMessage(IHandleableChatMessage message)
     {
+        var kind = (int)(ushort)message.LogKind;
+        if (SceneLog.KindOf(kind) is not null)
+        {
+            // Read-only copy for the Write tab's scene feed; an exception here must never reach the game.
+            try { Scene.Add(kind, message.Sender.TextValue, message.Message.TextValue, DateTime.Now); }
+            catch (Exception e) { log.Warning(e, "Scene feed could not read a chat line"); }
+            return;
+        }
+
         if (message.LogKind != XivChatType.TellIncoming) return;
         lastTellRaw = message.Sender.TextValue;
         var payload = message.Sender.Payloads.OfType<PlayerPayload>().FirstOrDefault();
@@ -319,6 +331,7 @@ public sealed class Plugin : IKosApp
         LastTellSender = "";
         partners.Clear();
         TellNames.Clear();
+        Scene.Clear(); // one character's scene is never shown to the next
     }
 
     private void OnUpdate(IFramework _)

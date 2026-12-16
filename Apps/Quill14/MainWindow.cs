@@ -9,7 +9,10 @@ namespace KosHome.Apps.Quill14;
 public sealed class MainWindow : Window
 {
     private const int MaxDraftBytes = 8000;
-    private static readonly string[] TemplateChannels = ["Draft's channel", "Say", "Party", "Tell (draft's target)", "Reply"];
+    // Index - 1 is the Channel number, so new channels are appended here in enum order.
+    private static readonly string[] TemplateChannels = ["Draft's channel", "Say", "Party", "Tell (draft's target)", "Reply", "Emote"];
+
+    private int sceneSeen = -1; // the feed version last drawn, to scroll to a new line
 
     private readonly Plugin plugin;
     private readonly ImGui.ImGuiInputTextCallbackDelegate editorCallback; // kept in a field so it outlives the frame
@@ -126,6 +129,7 @@ public sealed class MainWindow : Window
 
     private void DrawWrite()
     {
+        DrawSceneFeed();
         using (var drafts = ImRaii.TabBar("##drafts"))
         {
             if (!drafts) return;
@@ -149,6 +153,73 @@ public sealed class MainWindow : Window
         }
     }
 
+    // Say, /em and Party in one read-only list above the drafts, so the scene can be read while writing.
+    private void DrawSceneFeed()
+    {
+        ImGui.SetNextItemOpen(Config.SceneFeed, ImGuiCond.Always);
+        var open = ImGui.CollapsingHeader("Scene chat · Say · Emote · Party###scenefeed");
+        if (open != Config.SceneFeed) { Config.SceneFeed = open; plugin.SaveConfig(); }
+        if (!open) return;
+
+        var say = Config.SceneSay;
+        if (ImGui.Checkbox("Say", ref say)) { Config.SceneSay = say; plugin.SaveConfig(); }
+        ImGui.SameLine();
+        var em = Config.SceneEmote;
+        if (ImGui.Checkbox("Emote (/em)", ref em)) { Config.SceneEmote = em; plugin.SaveConfig(); }
+        ImGui.SameLine();
+        var party = Config.SceneParty;
+        if (ImGui.Checkbox("Party", ref party)) { Config.SceneParty = party; plugin.SaveConfig(); }
+        ImGui.SameLine();
+        var std = Config.SceneStandardEmotes;
+        if (ImGui.Checkbox("/wave etc.", ref std)) { Config.SceneStandardEmotes = std; plugin.SaveConfig(); }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Standard emotes such as /wave and /bow. Off by default: a busy venue fills the list with them.");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Clear")) plugin.Scene.Clear();
+
+        var scene = plugin.Scene;
+        using (var child = ImRaii.Child("##scenelines", new Vector2(-1, Config.SceneFeedHeight), true))
+        {
+            if (child)
+            {
+                var any = false;
+                foreach (var line in scene.Visible(Config.SceneSay, Config.SceneEmote, Config.SceneParty, Config.SceneStandardEmotes))
+                {
+                    any = true;
+                    ImGui.TextDisabled($"{line.LocalTime:HH:mm} {line.Tag}");
+                    ImGui.SameLine();
+                    var colour = line.Kind switch
+                    {
+                        SceneKind.Party => ImGuiColors.TankBlue,
+                        SceneKind.Emote or SceneKind.StandardEmote => ImGuiColors.DalamudOrange,
+                        _ => ImGuiColors.DalamudWhite,
+                    };
+                    using (ImRaii.PushColor(ImGuiCol.Text, colour))
+                        ImGui.TextWrapped(line.Display);
+                }
+
+                if (!any) ImGui.TextDisabled("Nothing yet. Say, /em and Party lines appear here while Quill is loaded (not saved).");
+
+                // Follow new lines only when already at the bottom, so reading back up is not yanked down.
+                if (scene.Version != sceneSeen)
+                {
+                    if (sceneSeen < 0 || ImGui.GetScrollY() >= ImGui.GetScrollMaxY() - 4) ImGui.SetScrollHereY(1f);
+                    sceneSeen = scene.Version;
+                }
+            }
+        }
+
+        // Drag the bar under the list to make it taller or shorter.
+        ImGui.InvisibleButton("##scenesize", new Vector2(-1, 6));
+        if (ImGui.IsItemHovered() || ImGui.IsItemActive()) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNs);
+        if (ImGui.IsItemActive())
+        {
+            var h = Math.Clamp(Config.SceneFeedHeight + (int)ImGui.GetIO().MouseDelta.Y, 60, 600);
+            if (h != Config.SceneFeedHeight) Config.SceneFeedHeight = h;
+        }
+
+        if (ImGui.IsItemDeactivated()) plugin.SaveConfig();
+    }
+
     private void DrawDraft(Draft d)
     {
         var name = d.Name;
@@ -156,7 +227,7 @@ public sealed class MainWindow : Window
         if (ImGui.InputText("##name", ref name, 32)) d.Name = name;
         if (ImGui.IsItemDeactivatedAfterEdit()) plugin.SaveConfig();
         ImGui.SameLine();
-        foreach (var c in Enum.GetValues<Channel>())
+        foreach (var c in Channels.Ordered)
         {
             if (ImGui.RadioButton(Channels.Label(c), d.Channel == c)) { d.Channel = c; plugin.SaveConfig(); }
             ImGui.SameLine();
@@ -912,7 +983,9 @@ public sealed class MainWindow : Window
             "The game refuses chat lines over 500 bytes; the margin and the prefix (/tell Name@World) are counted so every chunk fits.");
         Section("Markers", "*action*, \"dialogue\", (OOC) and your own pairs. A pair cut by a split is closed at the end of the chunk and reopened on the next.",
             "Each chunk then reads correctly on its own in other players' logs.");
-        Section("Channels", "Say, Party, Tell and Reply only. Reply locks the person who last sent you a tell when you press Send and sends every chunk as /tell to them. Recent tells (next to Tell and Reply) picks one of the last 8 people who told you this session.",
+        Section("Scene chat", "The list at the top of Write shows Say, /em and Party lines together, newest last, so you can read the scene while you write. Tick which ones to show; /wave-style emotes are off by default. Drag the bar under it to resize. Nothing in it is saved; it empties on logout.",
+            "The game's chat log mixes these with everything else, and a reply needs the scene's last few lines in view.");
+        Section("Channels", "Say, Emote (/em), Party, Tell and Reply. An Emote post goes out as /em, so each chunk reads as your name followed by the text. Reply locks the person who last sent you a tell when you press Send and sends every chunk as /tell to them. Recent tells (next to Tell and Reply) picks one of the last 8 people who told you this session.",
             "A plain /r per chunk would send the rest of the post to whoever tells you mid-post.");
         Section("Sending", "Nothing is sent until you press Send (or Ctrl+Enter). Chunks go out in order, at least 2 s apart, with Stop. Every chunk is checked first; if the game would change any character, nothing is sent.",
             "A half-sent or altered scene post is worse than none; spacing keeps you clear of chat spam.");

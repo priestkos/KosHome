@@ -10,6 +10,8 @@ public enum Channel
     Party = 1,
     Tell = 2,
     Reply = 3,
+    // Saved configs store the number: append only, never renumber.
+    Emote = 4,
 }
 
 public static partial class Channels
@@ -17,11 +19,15 @@ public static partial class Channels
     /// <summary>Whole chat line (prefix + space + body) stays under the game's 500-byte cap with Wordsmith's margin.</summary>
     public const int MaxLineBytes = 470;
 
+    /// <summary>The order the draft's channel picker shows them in (the enum order is the saved order, not this).</summary>
+    public static readonly Channel[] Ordered = [Channel.Say, Channel.Emote, Channel.Party, Channel.Tell, Channel.Reply];
+
     public static string Label(Channel c) => c switch
     {
         Channel.Say => "Say",
         Channel.Party => "Party",
         Channel.Tell => "Tell",
+        Channel.Emote => "Emote",
         _ => "Reply",
     };
 
@@ -33,6 +39,7 @@ public static partial class Channels
     public static string? Prefix(Channel c, string? tellTarget, string? lastTellSender) => c switch
     {
         Channel.Say => "/s",
+        Channel.Emote => "/em",
         Channel.Party => "/p",
         Channel.Tell => IsValidTarget(tellTarget) ? $"/tell {tellTarget!.Trim()}" : null,
         Channel.Reply => IsValidTarget(lastTellSender) ? $"/tell {lastTellSender!.Trim()}" : null,
