@@ -26,10 +26,40 @@ internal static class Program
         Sections.FullMatch();
         Sections.ReworkSection();
         OwnTeamAndPlayTests.Run();
+        LocalOnlySection();
 
         Console.WriteLine();
         Console.WriteLine($"  {passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
+    }
+
+    // Source guard: every chat line the app prints goes through Notifier.Local, which pins XivChatType.Debug.
+    // A bare IChatGui.Print follows Dalamud's General chat type setting (any channel), and Echo is forwarded by
+    // Discord Bridge when a channel is set to it, so neither is allowed. No send path (chat box, command) at all.
+    private static void LocalOnlySection()
+    {
+        Console.WriteLine("== chat output is local Debug only");
+        var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !System.IO.Directory.Exists(System.IO.Path.Combine(dir.FullName, "Apps", "FrontlineAdvisor")))
+            dir = dir.Parent;
+        Check(dir is not null, "found Apps/FrontlineAdvisor above the test binary");
+        if (dir is null) return;
+
+        var app = System.IO.Path.Combine(dir.FullName, "Apps", "FrontlineAdvisor");
+        var sends = new[] { ".Print(", ".PrintError(", "PrintChat", "ProcessChatBox", "SendMessage", "ExecuteCommand" };
+        var calls = new List<string>();
+        foreach (var file in System.IO.Directory.GetFiles(app, "*.cs", System.IO.SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{System.IO.Path.DirectorySeparatorChar}obj{System.IO.Path.DirectorySeparatorChar}")) continue;
+            var lines = System.IO.File.ReadAllLines(file);
+            for (var i = 0; i < lines.Length; i++)
+                if (sends.Any(s => lines[i].Contains(s, StringComparison.Ordinal)) && !lines[i].TrimStart().StartsWith("//"))
+                    calls.Add($"{System.IO.Path.GetFileName(file)}:{i + 1}: {lines[i].Trim()}");
+        }
+
+        Equal(calls.Count, 1, "exactly one chat print in the app: " + string.Join(" | ", calls));
+        Check(calls.Count == 1 && calls[0].StartsWith("Notifier.cs:") && calls[0].Contains("Type = XivChatType.Debug"),
+            "that one print is Notifier.Local and pins XivChatType.Debug");
     }
 
     // ---------------- helpers ----------------
