@@ -33,12 +33,12 @@ internal static class Program
         return failed == 0 ? 0 : 1;
     }
 
-    // Source guard: every chat line the app prints goes through Notifier.Local, which pins XivChatType.Debug.
-    // A bare IChatGui.Print follows Dalamud's General chat type setting (any channel), and Echo is forwarded by
-    // Discord Bridge when a channel is set to it, so neither is allowed. No send path (chat box, command) at all.
+    // Source guard: every chat line the app prints goes through Notifier.Local, which picks Echo or Debug only.
+    // A bare IChatGui.Print follows Dalamud's General chat type setting (any channel), so it is not allowed, and the
+    // app may name no chat type besides Echo and Debug. No send path (chat box, command) at all.
     private static void LocalOnlySection()
     {
-        Console.WriteLine("== chat output is local Debug only");
+        Console.WriteLine("== chat output is Echo or Debug only");
         var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !System.IO.Directory.Exists(System.IO.Path.Combine(dir.FullName, "Apps", "FrontlineAdvisor")))
             dir = dir.Parent;
@@ -48,18 +48,22 @@ internal static class Program
         var app = System.IO.Path.Combine(dir.FullName, "Apps", "FrontlineAdvisor");
         var sends = new[] { ".Print(", ".PrintError(", "PrintChat", "ProcessChatBox", "SendMessage", "ExecuteCommand" };
         var calls = new List<string>();
+        var types = new SortedSet<string>();
         foreach (var file in System.IO.Directory.GetFiles(app, "*.cs", System.IO.SearchOption.AllDirectories))
         {
             if (file.Contains($"{System.IO.Path.DirectorySeparatorChar}obj{System.IO.Path.DirectorySeparatorChar}")) continue;
             var lines = System.IO.File.ReadAllLines(file);
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(string.Join("\n", lines), @"XivChatType\.(\w+)"))
+                types.Add(m.Groups[1].Value);
             for (var i = 0; i < lines.Length; i++)
                 if (sends.Any(s => lines[i].Contains(s, StringComparison.Ordinal)) && !lines[i].TrimStart().StartsWith("//"))
                     calls.Add($"{System.IO.Path.GetFileName(file)}:{i + 1}: {lines[i].Trim()}");
         }
 
         Equal(calls.Count, 1, "exactly one chat print in the app: " + string.Join(" | ", calls));
-        Check(calls.Count == 1 && calls[0].StartsWith("Notifier.cs:") && calls[0].Contains("Type = XivChatType.Debug"),
-            "that one print is Notifier.Local and pins XivChatType.Debug");
+        Check(calls.Count == 1 && calls[0].StartsWith("Notifier.cs:") && calls[0].Contains("Type = echo ? XivChatType.Echo : XivChatType.Debug"),
+            "that one print is Notifier.Local and picks Echo or Debug");
+        Check(types.SetEquals(new[] { "Debug", "Echo" }), "the app names no chat type but Echo and Debug: " + string.Join(", ", types));
     }
 
     // ---------------- helpers ----------------

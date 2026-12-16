@@ -504,7 +504,7 @@ public sealed class Plugin : IKosApp, IKosOverlay
         log.Information("[FrontlineAdvisor] " + message);
         try
         {
-            Notifier.Local(chatGui, "[Frontline Advisor] " + message);
+            Notifier.Local(chatGui, configuration.ChatToEcho, "[Frontline Advisor] " + message);
         }
         catch (Exception ex)
         {

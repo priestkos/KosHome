@@ -67,7 +67,8 @@ public sealed class ConfigWindow : Window, IDisposable
 
         ImGui.Spacing();
         Section("How");
-        changed |= Checkbox("Chat line", config.ShowInChat, v => config.ShowInChat = v, null);
+        changed |= Checkbox("Chat line", config.ShowInChat, v => config.ShowInChat = v, "Printed in your own chat log only, never sent to Say, Party or any channel other players see.");
+        changed |= Checkbox("Chat line in Echo", config.ChatToEcho, v => config.ChatToEcho = v, "On: Echo, which Discord Bridge can forward to Discord. Off: Debug. Both stay on your screen; neither is sent in game.");
         changed |= Checkbox("Screen toast", config.ShowToast, v => config.ShowToast = v, null);
         changed |= Checkbox("Server info bar", config.ShowDtrBar, v => config.ShowDtrBar = v, "Show the leading team's score in the server info bar during a match.");
 

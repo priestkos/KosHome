@@ -26,6 +26,10 @@ public sealed class Configuration : IPluginConfiguration
     // ---- how to announce ----
     public bool ShowInChat { get; set; } = true;
     public bool ShowToast { get; set; } = true;
+
+    /// <summary>Chat lines go to Echo (true; Discord Bridge can forward it) or Debug (false). Both are client-only.</summary>
+    public bool ChatToEcho { get; set; } = true;
+
     public ushort AccentColourKey { get; set; } = 60;
 
     // ---- analysis tuning ----

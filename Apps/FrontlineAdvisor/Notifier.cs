@@ -10,16 +10,16 @@ namespace KosHome.Apps.FrontlineAdvisor;
 
 /// <summary>
 /// Emits advisor notices as a loud chat line and (optionally) a screen toast.
-/// Every chat line goes out through <see cref="Local"/>, pinned to the client-only Debug channel. Not Echo: Discord
-/// Bridge forwards Echo when a channel is set to it (plugin prints raise the same ChatMessage event), and a bare
-/// <c>IChatGui.Print</c> follows Dalamud's General chat type setting, which can be set to any channel.
+/// Every chat line goes out through <see cref="Local"/>, pinned to a client-only channel: Echo (the default, which
+/// Discord Bridge can forward to Discord) or Debug. Never a bare <c>IChatGui.Print</c>, which follows Dalamud's General
+/// chat type setting and so could land in any channel, and never anything that sends to the server.
 /// Anything the game throws here is logged, never propagated - a notification must not take the session down.
 /// </summary>
 public sealed class Notifier(IChatGui chatGui, IToastGui toastGui, IPluginLog log)
 {
-    /// <summary>Prints one line to Debug (1) only, with the same optional "[tag] " prefix Dalamud's Print adds.
-    /// Printing never sends anything to the server; the fixed channel keeps the line out of chat forwarders.</summary>
-    internal static void Local(IChatGui chat, SeString message, string? tag = null, ushort? tagColour = null)
+    /// <summary>Prints one line to Echo (56) or Debug (1) only, with the same optional "[tag] " prefix Dalamud's Print adds.
+    /// Printing never sends anything to the server, and a bool can only ever name one of those two channels.</summary>
+    internal static void Local(IChatGui chat, bool echo, SeString message, string? tag = null, ushort? tagColour = null)
     {
         var builder = new SeStringBuilder();
         if (!string.IsNullOrEmpty(tag))
@@ -30,7 +30,7 @@ public sealed class Notifier(IChatGui chatGui, IToastGui toastGui, IPluginLog lo
                 builder.AddText($"[{tag}] ");
         }
 
-        chat.Print(new XivChatEntry { Type = XivChatType.Debug, Message = builder.Build().Append(message) });
+        chat.Print(new XivChatEntry { Type = echo ? XivChatType.Echo : XivChatType.Debug, Message = builder.Build().Append(message) });
     }
 
     public void Emit(Notice notice, Configuration configuration)
@@ -46,7 +46,7 @@ public sealed class Notifier(IChatGui chatGui, IToastGui toastGui, IPluginLog lo
                 builder.AddUiForegroundOff();
                 builder.AddText(notice.Message);
 
-                Local(chatGui, builder.Build(), "FLINE", configuration.AccentColourKey);
+                Local(chatGui, configuration.ChatToEcho, builder.Build(), "FLINE", configuration.AccentColourKey);
             }
 
             if (configuration.ShowToast)
