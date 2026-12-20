@@ -220,14 +220,26 @@
   // DrawTarget for Tell: the target box (260), From target, "ok" (Channels.IsValidTarget), and the Recent tells combo
   // (DrawRecentTells, shown once someone has told you this session). Plain quotes is enabled while the draft has curly
   // quotes (SmartQuotes.Has); Undo is greyed until the window itself made an edit (EditUndo.CanUndo).
+  // DrawSceneFeed above the drafts: open by default (SceneFeed), Say / Emote / Party ticked, /wave etc. off, a 150 px
+  // child (SceneFeedHeight) of SceneLine rows: TextDisabled "HH:mm Tag", then the line (Party TankBlue, Emote
+  // DalamudOrange, Say white); a 6 px drag bar under it.
+  function sceneFeed(lines) {
+    const colour = { P: "#4fa9ff", Em: "var(--orange)", S: "#ffffff" };
+    return `<div class="collapsing">&#x25BE; Scene chat \u00b7 Say \u00b7 Emote \u00b7 Party</div>` +
+      `<div class="row">${check(true, "Say")}${check(true, "Emote (/em)")}${check(true, "Party")}${check(false, "/wave etc.")}${btn("Clear", "small")}</div>` +
+      `<div class="ichild" style="height:150px;overflow:hidden">${lines.map(([time, tag, text]) =>
+        `<div class="wrap" style="margin-bottom:2px"><span class="disabled">${esc(time + " " + tag)}</span> <span style="color:${colour[tag]}">${esc(text)}</span></div>`).join("")}</div>` +
+      `<div style="height:6px;margin-bottom:4px"></div>`;
+  }
   function quillBody(q) {
     const prefix = `/tell ${q.target}`; // Channels.Prefix(Tell, target)
     const chunk = q.lines.join(" "); // single line breaks become spaces (Splitter.Split)
     const line = `${prefix} ${chunk}`;
     const smart = /[\u201c\u201d\u2018\u2019\u2014\u2026]/.test(chunk);
     return tabbar(["Write", "Templates", "History", "Settings", "Help"], 0) +
+      (q.scene ? sceneFeed(q.scene) : "") +
       tabbar([q.draft], 0, "+") +
-      `<div class="row"><span class="field" style="width:140px">${esc(q.draft)}</span>${["Say", "Party", "Tell", "Reply"].map((c) => radio(c === "Tell", c)).join("")}</div>` +
+      `<div class="row"><span class="field" style="width:140px">${esc(q.draft)}</span>${["Say", "Emote", "Party", "Tell", "Reply"].map((c) => radio(c === "Tell", c)).join("")}</div>` +
       `<div class="row"><span class="field" style="width:260px">${esc(q.target)}</span>${btn("From target")}<span class="ok">ok</span>${combo("Recent tells", 150)}</div>` +
       `<div class="row">${btn("*Action*")}${btn("\"Dialogue\"")}${btn("(OOC)")}${check(false, "Whole post OOC (\u2026)")}${btn("Plain quotes", "small" + (smart ? "" : " dis"))}${btn("Undo", "small dis")}</div>` +
       `<div class="field multi" style="height:150px">${q.lines.map(esc).join("<br>")}</div>` +
@@ -345,5 +357,60 @@
       `<div class="row" style="margin-top:8px">${btn("Settings")}</div>`;
   }
 
-  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, dcompBody, ofishBody, isbBody, icon, esc, section, sw, button, btn, check, combo };
+  // Apps/VenueLedger/MainWindow.cs, Ledger tab: DrawHeader (clock + TextDisabled summary, Separator), the tab bar,
+  // DrawLedger (##venuelist child 264 px | ##venueeditor child, both avail.Y - 44 high, bordered), DrawFooter.
+  // Every string in v comes from running the app's own Board / Travel / LedgerLink code (scratch harness).
+  function vlBody(v) {
+    const sec = (label) => `<div style="height:4px"></div><div style="line-height:var(--line)">${esc(label)}</div><div class="sep" style="margin:4px 0"></div>`;
+    const input = (val, w) => `<span class="input" style="width:${w}px"><span class="val">${esc(val)}</span><span class="pm">-</span><span class="pm">+</span></span>`;
+    const fld = (val, style, hint) => `<span class="field${hint ? " hint" : ""}" style="${style}">${esc(val)}</span>`;
+    const rowF = (label, body) => `<tr><td class="disabled">${esc(label)}</td><td>${body}</td></tr>`;
+    const ln = (body, cls) => `<div class="row"${cls ? ` style="${cls}"` : ""}>${body}</div>`;
+    const list = v.list.map((r, i) =>
+      `<div class="vl-sel${i === v.selected ? " on" : ""}">${esc(r[0])}</div>` +
+      `<div class="vl-ind disabled">${esc(r[1])}</div>${r[2] ? `<div class="vl-ind disabled">${esc(r[2])}</div>` : ""}<div style="height:4px"></div>`).join("");
+    const e = v.editor;
+    const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => check(e.days.includes(d), d)).join("");
+    const editor = sec("Venue") + `<table class="vl-fields">` +
+      rowF("Name", ln(fld(e.name, "flex:1") + check(e.favourite, "Favourite"))) +
+      rowF("Tags", ln(fld(e.tags, "flex:1"))) +
+      rowF("Location", ln(fld(e.location, "flex:1")) + ln(`<span>${esc(e.travel)}</span>${btn("Copy travel")}`)) +
+      rowF("Address", ln(combo(e.world, 150) + combo(e.district, 140) + input(e.ward, 64) + input(e.plot, 64)) +
+        ln(combo(e.kind, 110)) + `<div class="disabled wrap">${esc(e.addressHint)}</div>`) +
+      rowF("Website", ln(fld(e.website, "flex:1") + btn("Open") + btn("Copy"))) +
+      rowF("Discord", ln(fld(e.discord, "flex:1") + btn("Open") + btn("Copy"))) +
+      rowF("Opens", ln(fld(e.opens, "width:78px") + combo(e.zone, 272) + `<span class="disabled">${esc(e.length)}</span>`)) +
+      rowF("Closes", ln(fld(e.closes, "width:78px") + combo(e.zone, 272))) +
+      rowF("Days", ln(days + `<span class="disabled">${esc(e.daysLabel)}</span>`)) +
+      rowF("Schedule", `<div class="wrap pre" style="margin-bottom:0">${esc(e.schedule)}</div><div class="wrap">${esc(e.status)}</div>`) +
+      (e.doorbell ? rowF("Doorbell14", `<div class="wrap${e.doorbellHover ? " vl-hover" : ""}">${esc(e.doorbell)}</div>`) : "") +
+      rowF("Notes", `<div class="field multi" style="height:84px">${esc(e.notes)}</div>`) +
+      `</table>`;
+    return `<div class="row" style="margin-bottom:2px"><span>${esc(v.clock)}</span><span class="disabled pre">${esc(v.header)}</span></div><div class="sep" style="margin-bottom:4px"></div>` +
+      tabbar(["Ledger", "Board", "Export", "Import", "Settings"], 0) +
+      `<div class="vl-panes" style="height:${v.paneHeight}px">` +
+        `<div class="ichild vl-list" style="width:264px">${sec("Ledger")}` +
+          `<div class="row">${fld("filter (name, location, tag)", "flex:1", true)}</div>` +
+          `<div class="row">${combo("All venues", null)}${combo("Ledger order", null)}</div>` +
+          `<div class="row">${combo("any tag", null)}</div>${list}</div>` +
+        `<div class="ichild vl-editor vl-scroll">${editor}</div>` +
+      `</div>` +
+      `<div style="height:4px"></div><div class="sep"></div>` +
+      `<div class="row">${btn("New venue", "w120")}${btn("Duplicate", "w100")}${btn("Delete", "w80")}${v.flash ? `<span>${esc(v.flash)}</span>` : ""}</div>`;
+  }
+
+  // An ImGui child with default flags scrolled to scrollTop: its scrollbar thumb is client^2 / scrollHeight, placed by the scroll ratio.
+  function scrollChild(el, scrollTop) {
+    el.scrollTop = scrollTop;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 0) return;
+    const sb = document.createElement("div");
+    sb.className = "scrollbar";
+    const h = (el.clientHeight * el.clientHeight) / el.scrollHeight;
+    sb.style.height = `${h}px`;
+    sb.style.top = `${el.scrollTop + (el.scrollTop / max) * (el.clientHeight - h)}px`;
+    el.appendChild(sb);
+  }
+
+  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, dcompBody, ofishBody, isbBody, vlBody, scrollChild, icon, esc, section, sw, button, btn, check, combo };
 })();
