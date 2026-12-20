@@ -24,6 +24,8 @@
     <Compile Include="../../../Apps/VenueLedger/Worlds.cs" />
     <Compile Include="../../../Apps/VenueLedger/Import.cs" />
     <Compile Include="../../../Apps/VenueLedger/LedgerTools.cs" />
+    <Compile Include="../../../Apps/VenueLedger/LedgerLink.cs" />
+    <Compile Include="DoorbellLinkTests.cs" />
   </ItemGroup>
 
 </Project>

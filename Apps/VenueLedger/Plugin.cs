@@ -43,6 +43,9 @@ public sealed class Plugin : IKosApp
     /// alerted sessions in the saved config, so a restart inside the warning window does not repeat one.</summary>
     private readonly AlertPlanner alertPlanner;
 
+    /// <summary>The Doorbell14 link (lookups, adds, its opens per venue).</summary>
+    private readonly LedgerIpc ledgerIpc;
+
     /// <summary>The World sheet, read once on first use.</summary>
     private WorldBook? worldBook;
 
@@ -54,6 +57,12 @@ public sealed class Plugin : IKosApp
 
         mainWindow = new MainWindow(configuration, SaveConfig, QueueCopy, ExportToFile, Worlds, CurrentWorldName);
         windowSystem.AddWindow(mainWindow);
+        ledgerIpc = new LedgerIpc(PluginInterface, configuration, () =>
+        {
+            SaveConfig();
+            mainWindow.ExternalChange();
+        });
+        mainWindow.DoorbellStats = ledgerIpc.TryGetStats;
 
         PluginInterface.UiBuilder.Draw += OnDraw;
         Framework.Update += OnFrameworkUpdate;
@@ -70,6 +79,7 @@ public sealed class Plugin : IKosApp
 
     public void Dispose()
     {
+        ledgerIpc.Dispose();
         SaveConfig();
 
         CommandManager.RemoveHandler(CommandName);

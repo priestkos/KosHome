@@ -64,6 +64,7 @@ internal static partial class Program
         AlertsSurviveRestart();
         ChinaTaiwanLabels();
         ApartmentTravel();
+        DoorbellLink();
 
         Console.WriteLine();
         Console.WriteLine(failures == 0

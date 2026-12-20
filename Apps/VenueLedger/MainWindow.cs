@@ -105,6 +105,18 @@ public sealed class MainWindow : Window, IDisposable
 
     public override void OnClose() => Save();
 
+    /// <summary>Doorbell14's opens at a venue (KosHome link); false while Doorbell14 is not loaded, so no row is drawn.</summary>
+    public TryStats? DoorbellStats { get; set; }
+
+    public delegate bool TryStats(Venue venue, out LedgerLink.StatsReply? stats);
+
+    /// <summary>A venue was added from outside the window (Doorbell14's Add to VenueLedger): refresh the lists.</summary>
+    public void ExternalChange()
+    {
+        editVersion++;
+        Flash("Venue added from Doorbell14.");
+    }
+
     /// <summary>Opens the window on its Settings tab; never closes it.</summary>
     public void OpenSettings()
     {
@@ -650,6 +662,17 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TextUnformatted(text);
             ImGui.TextUnformatted(row.StatusText);
         });
+
+        // ---- Doorbell14 (only while it is loaded)
+        if (DoorbellStats is { } ask && ask(venue, out var opens))
+        {
+            FieldRow("Doorbell14", () =>
+            {
+                ImGui.TextUnformatted(LedgerLink.Describe(opens, DateTimeOffset.UtcNow, ZoneBook.Resolve(config.BoardZone), config.Use24Hour));
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Your venue opens logged by Doorbell14 at this address (/db14, History tab).");
+            });
+        }
 
         // ---- notes
         FieldRow("Notes", () =>
