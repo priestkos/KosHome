@@ -20,6 +20,7 @@ internal static class OwnTeamAndPlayTests
         OwnTeamSection();
         RecentLossSection();
         PlayCallSection();
+        MatchClockSection();
     }
 
     private static void TeamDetectSection()
@@ -235,5 +236,47 @@ internal static class OwnTeamAndPlayTests
         Check(ann.Observe(capture, t0.AddSeconds(31), 30) is not null, "and is announced once the cooldown passes");
         Check(ann.Observe(null, t0.AddSeconds(90), 30) is null, "no call says nothing");
         Check(ann.Observe(new PlayCall(PlayKind.Deny, "z"), t0.AddSeconds(90), 30)!.Urgent, "deny is urgent");
+    }
+
+    // The clock field counts down to the gates first. Reading from the user's log (2026-12-22, Onsal Hakair):
+    // 30 s in, clockRaw=25.1, team Immortal Flames (scores not logged; 0 assumed at the start). Read as the match clock it opened with "Late game".
+    private static void MatchClockSection()
+    {
+        Console.WriteLine("Match clock: the pre-start countdown is not the match clock");
+        var t0 = Program.At(0, 0, 0, 0).TimeUtc;
+
+        // The old path, kept as the reproduction: the countdown taken as 25 s left gives the reported line.
+        Equal(Plays.Naadam(Naadam(0, 0, 0, 25.1 / 60, F), 0, 0.5)!.Line, "Late game: claim, and break Maelstrom's claims.",
+            "reproduces the reported line when the countdown is read as time left");
+
+        var clock = new MatchClock();
+        var countdownGaveValue = false;
+        for (var s = 0; s <= 55; s++)
+            countdownGaveValue |= clock.Observe(t0.AddSeconds(s), 55.0 - s + 0.1, anyScore: false) is not null;
+        Check(!countdownGaveValue && !clock.Started, "55 s of countdown with no score: no clock, not started");
+        Equal(clock.ElapsedSeconds(t0.AddSeconds(55)), 0.0, "no elapsed time before the start");
+        Check(clock.Observe(t0.AddSeconds(56), null, false) is null, "the field at 0 (no plausible reading) changes nothing");
+
+        var left = clock.Observe(t0.AddSeconds(57), 1199.5, false);
+        Check(clock.Started && left == 1199.5, "the clock restarting at the match length starts the match");
+        Contains(clock.StartReason ?? "", "rose", "and says why");
+        Equal(clock.ElapsedSeconds(t0.AddSeconds(87)), 30.0, "elapsed counts from the start, not from entering");
+        var opening = Plays.Naadam(Naadam(0, 0, 0, left / 60, F), 0, clock.ElapsedSeconds(t0.AddSeconds(57)) / 60)!;
+        Equal(opening.Kind, PlayKind.Fight, "the first real call is the opening, not the late game");
+        Check(!opening.Line.Contains("Late game"), "and never says late game");
+        Equal(clock.Observe(t0.AddSeconds(60), 1196.5, false), 1196.5, "after the start the clock passes through");
+        Equal(clock.Observe(t0.AddSeconds(900), 200.0, false), 200.0, "a real late-game reading stays late game");
+
+        clock.Reset();
+        Check(!clock.Started && clock.StartReason is null && clock.Observe(t0, 25.1, false) is null, "reset: next match starts in countdown again");
+        Check(clock.Observe(t0.AddSeconds(1), 24.1, true) == 24.1 && clock.Started, "a score starts the match even with no clock jump");
+        Contains(clock.StartReason ?? "", "scored", "and says so");
+
+        var reload = new MatchClock();
+        Check(reload.Observe(t0, 300, true) == 300, "loaded mid-match (scores on the board): the clock counts at once");
+
+        var noJump = new MatchClock();
+        Check(noJump.Observe(t0, 30, false) is null && noJump.Observe(t0.AddSeconds(1), 29 + MatchClock.RiseSeconds, false) is null,
+            "a rise of exactly the threshold is not a start");
     }
 }

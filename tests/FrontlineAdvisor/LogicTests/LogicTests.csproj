@@ -23,6 +23,7 @@
     <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\OverlayLayout.cs" />
     <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\TeamDetect.cs" />
     <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\PlayCall.cs" />
+    <Compile Include="..\..\..\Apps\FrontlineAdvisor\Core\MatchClock.cs" />
   </ItemGroup>
 
 </Project>

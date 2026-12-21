@@ -53,6 +53,9 @@ public sealed class Plugin : IKosApp, IKosOverlay
     private readonly PlayCallAnnouncer playAnnouncer = new();
     private PlayCall? playCall;
 
+    // The clock field counts down to the start first; it only counts as the match clock once the match has begun.
+    private readonly MatchClock matchClock = new();
+
     public Plugin(
         IDalamudPluginInterface pluginInterface,
         ICommandManager commandManager,
@@ -182,10 +185,16 @@ public sealed class Plugin : IKosApp, IKosOverlay
             ReadTeam(now);
 
             var sample = ScoreSample.Of(now, snapshot.Maelstrom, snapshot.TwinAdder, snapshot.ImmortalFlames);
-            var notices = tracker.Observe(sample, map, configuration.ToNotificationSettings(), snapshot.TimeLeftMinutes, LocalTeam);
+            var wasStarted = matchClock.Started;
+            var secondsLeft = matchClock.Observe(now, snapshot.TimeLeftSeconds,
+                snapshot.Maelstrom > 0 || snapshot.TwinAdder > 0 || snapshot.ImmortalFlames > 0);
+            if (!wasStarted && matchClock.Started)
+                log.Information($"[FrontlineAdvisor] match started ({matchClock.StartReason}); clockRaw={snapshot.TimeLeftRaw:0.0}.");
+            var notices = tracker.Observe(sample, map, configuration.ToNotificationSettings(), secondsLeft / 60.0, LocalTeam);
 
-            playCall = tracker.Latest is { } latest
-                ? Plays.Naadam(latest, snapshot.BattleHigh, tracker.ElapsedSeconds(now) / 60.0)
+            // No call during the countdown to the start: the phase cannot be read yet.
+            playCall = matchClock.Started && tracker.Latest is { } latest
+                ? Plays.Naadam(latest, snapshot.BattleHigh, matchClock.ElapsedSeconds(now) / 60.0)
                 : null;
             if (configuration.AnnouncePlayCall && playAnnouncer.Observe(playCall, now, configuration.PlayCallCooldownSeconds) is { } call)
                 notices.Add(call);
@@ -239,6 +248,7 @@ public sealed class Plugin : IKosApp, IKosOverlay
         probeLogged = false;
         playAnnouncer.Reset();
         playCall = null;
+        matchClock.Reset();
     }
 
     /// <summary>
