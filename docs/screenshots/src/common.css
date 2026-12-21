@@ -232,7 +232,7 @@ body { position: relative; }
 .launcher img { width: 34px; height: 34px; }
 .launcher .round { position: static; width: 20px; height: 20px; font-size: 11px; }
 
-/* ---------------------------------------------------------------- more stock ImGui pieces (DataCompressor, Ocean Fishing, Quill14) */
+/* ---------------------------------------------------------------- more stock ImGui pieces (Ocean Fishing, Inventory Search Bar) */
 .ibtn.dis, .button.dis { opacity: 0.5; }              /* ImRaii.Disabled: style DisabledAlpha */
 .ok { color: #00cc22; }                                /* ImGuiColors.HealerGreen (0, 0.8, 0.133) */
 .green { color: #00cc22; }
@@ -271,22 +271,3 @@ body { position: relative; }
 .fake-inv .slot { width: 40px; height: 40px; border-radius: 6px; background: linear-gradient(135deg, #6d6a64, #3b3936); border: 1px solid rgba(255,255,255,0.12); }
 .fake-inv .slot.item { background: linear-gradient(135deg, #b9a37a, #6d5c3d); }
 .fake-inv .slot.dark { filter: brightness(0.2); }
-
-/* ---------------------------------------------------------------- VenueLedger (Ledger tab inside the tablet) */
-.vl-panes { display: flex; gap: 8px; }
-.vl-panes .ichild { position: relative; height: 100%; margin-bottom: 0; padding: 4px 8px; overflow: hidden; }
-.vl-list { flex: none; }
-.vl-editor { flex: 1; min-width: 0; padding-right: 16px !important; }
-.vl-editor .scrollbar { right: 2px; }
-.vl-sel { line-height: var(--line); padding: 0 4px; margin: 0 -4px; border-radius: 4px; }
-.vl-sel.on { background: var(--sec-container); }              /* Header (selected Selectable) */
-.vl-ind { padding-left: 10px; line-height: var(--line); white-space: nowrap; overflow: hidden; }    /* ImGui.Indent(10); TextDisabled does not wrap */
-.vl-fields { width: 100%; border-collapse: collapse; }
-.vl-fields td { vertical-align: top; padding: 2px 4px; }
-.vl-fields td:first-child { width: 82px; line-height: var(--frame); }  /* ##label WidthFixed 82 */
-.vl-fields .row { margin-bottom: 4px; }
-.vl-hover { outline: 1px dashed rgba(255, 179, 173, 0.55); outline-offset: 2px; }
-.ibtn.w120 { width: 120px; justify-content: center; }
-.ibtn.w100 { width: 100px; justify-content: center; }
-.ibtn.w80 { width: 80px; justify-content: center; }
-.itooltip { position: absolute; z-index: 50; padding: 6px 8px; border-radius: 8px; background: var(--surface-high); border: 1px solid var(--outline-variant); line-height: var(--line); white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,0.45); }

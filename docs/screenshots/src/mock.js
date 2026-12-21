@@ -15,14 +15,6 @@
     { id: "OceanFishing", name: "Ocean Fishing", summary: "Both ships' next voyage and what it's worth; on the boat, what bites, on what, right now.", commands: "/ofish", settings: true },
     { id: "WorldClock14", name: "WorldClock14", summary: "A home-screen widget: your timezones live, click one to copy it for chat. /tz converts any time.", commands: "/tz, /tzconfig", settings: true, widget: true },
   ];
-  // Apps that left KosHome (now their own plugins). Not in any list, count or quick launcher; kept only so the old
-  // scenes 07, 09, 10 and 13 (no longer rendered) still resolve their header name and icon.
-  const MOVED_OUT = [
-    { id: "Dalamud.CharacterSync", name: "Character Sync", summary: "Every character uses your main character's hotbars, macros, keybinds and settings.", commands: "/csync", settings: true },
-    { id: "DataCompressor", name: "DataCompressor", summary: "Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces.", commands: "/dcomp", settings: true },
-    { id: "Quill14", name: "Quill14", summary: "Roleplay posts: smart splitting, markup, templates and paced sending to Say, Party, Tell or Reply.", commands: "/quill", settings: true },
-    { id: "VenueLedger", name: "VenueLedger", summary: "Every venue you know, on one clock.", commands: "/venue", settings: false },
-  ];
   const DEFAULT_QUICK = ["Calc14", "Aetherpath", "WorldClock14"]; // Configuration.DefaultQuickApps
 
   // The sample world every scene shares: 2026-11-17 16:00 UTC, local zone IST.
@@ -37,7 +29,7 @@
 
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const icon = (id) => ICON_DIR + id + ".png";
-  const app = (id) => APPS.find((a) => a.id === id) || MOVED_OUT.find((a) => a.id === id);
+  const app = (id) => APPS.find((a) => a.id === id);
 
   // MainWindow.Fit: the label cut with "..." when wider than the tile.
   const ctx = document.createElement("canvas").getContext("2d");
@@ -217,72 +209,13 @@
   const btn = (label, cls) => `<span class="ibtn${cls ? " " + cls : ""}">${esc(label)}</span>`;
   const tabbar = (names, sel, trailing) =>
     `<div class="tabbar">${names.map((n, i) => `<span class="itab${i === sel ? " sel" : ""}">${esc(n)}</span>`).join("")}${trailing ? `<span class="itab trail">${esc(trailing)}</span>` : ""}</div>`;
-  const utf8 = (s) => new TextEncoder().encode(s).length;
   const combo = (label, width) => `<span class="combo"${width ? ` style="width:${width}px"` : ' style="flex:1"'}><span>${esc(label)}</span><span class="arr">&#x25BE;</span></span>`;
-
-  // Apps/Quill14/MainWindow.cs: the Write tab of a Tell draft (DrawWrite > DrawDraft). Markers are MarkerPair.Defaults();
-  // one chunk, so no continuation marker; the byte count is the whole line, prefix + space + chunk (Splitter.Bytes).
-  // DrawTarget for Tell: the target box (260), From target, "ok" (Channels.IsValidTarget), and the Recent tells combo
-  // (DrawRecentTells, shown once someone has told you this session). Plain quotes is enabled while the draft has curly
-  // quotes (SmartQuotes.Has); Undo is greyed until the window itself made an edit (EditUndo.CanUndo).
-  // DrawSceneFeed above the drafts: open by default (SceneFeed), Say / Emote / Party ticked, /wave etc. off, a 150 px
-  // child (SceneFeedHeight) of SceneLine rows: TextDisabled "HH:mm Tag", then the line (Party TankBlue, Emote
-  // DalamudOrange, Say white); a 6 px drag bar under it.
-  function sceneFeed(lines) {
-    const colour = { P: "#4fa9ff", Em: "var(--orange)", S: "#ffffff" };
-    return `<div class="collapsing">&#x25BE; Scene chat \u00b7 Say \u00b7 Emote \u00b7 Party</div>` +
-      `<div class="row">${check(true, "Say")}${check(true, "Emote (/em)")}${check(true, "Party")}${check(false, "/wave etc.")}${btn("Clear", "small")}</div>` +
-      `<div class="ichild" style="height:150px;overflow:hidden">${lines.map(([time, tag, text]) =>
-        `<div class="wrap" style="margin-bottom:2px"><span class="disabled">${esc(time + " " + tag)}</span> <span style="color:${colour[tag]}">${esc(text)}</span></div>`).join("")}</div>` +
-      `<div style="height:6px;margin-bottom:4px"></div>`;
-  }
-  function quillBody(q) {
-    const prefix = `/tell ${q.target}`; // Channels.Prefix(Tell, target)
-    const chunk = q.lines.join(" "); // single line breaks become spaces (Splitter.Split)
-    const line = `${prefix} ${chunk}`;
-    const smart = /[\u201c\u201d\u2018\u2019\u2014\u2026]/.test(chunk);
-    return tabbar(["Write", "Templates", "History", "Settings", "Help"], 0) +
-      (q.scene ? sceneFeed(q.scene) : "") +
-      tabbar([q.draft], 0, "+") +
-      `<div class="row"><span class="field" style="width:140px">${esc(q.draft)}</span>${["Say", "Emote", "Party", "Tell", "Reply"].map((c) => radio(c === "Tell", c)).join("")}</div>` +
-      `<div class="row"><span class="field" style="width:260px">${esc(q.target)}</span>${btn("From target")}<span class="ok">ok</span>${combo("Recent tells", 150)}</div>` +
-      `<div class="row">${btn("*Action*")}${btn("\"Dialogue\"")}${btn("(OOC)")}${check(false, "Whole post OOC (\u2026)")}${btn("Plain quotes", "small" + (smart ? "" : " dis"))}${btn("Undo", "small dis")}</div>` +
-      `<div class="field multi" style="height:150px">${q.lines.map(esc).join("<br>")}</div>` +
-      `<div class="ichild" style="height:150px"><div><span class="disabled">1/1 \u00b7 ${utf8(line)}/470 B</span> ${btn("Copy", "small")}</div><div class="wrap">${esc(chunk)}</div></div>` +
-      `<div class="row">${btn("Send 1 \u2192 " + prefix)}${check(false, "Step mode")}${btn("Save as template")}</div>` +
-      `<div class="row"><span class="field hint" style="flex:1">Quick OOC line (Enter sends)</span>${btn("Send OOC")}</div>` +
-      `<div class="row">${btn("Clear draft", "small")}</div>`;
-  }
 
   // Apps/KeyLock/Plugin.cs DrawWindow: the wrapped line, this character's state, the command's three actions.
   function keylockBody(state) {
     return `<div class="wrap">Moves movement to the arrow keys and takes Space off Jump, so typing can never move you. Restore puts back exactly the binds it replaced.</div>` +
       `<div class="wrap" style="margin-top:8px">${esc(state)}</div>` +
       `<div class="row" style="margin-top:8px">${btn("Swap")}${btn("Restore")}${btn("Status in chat")}</div>`;
-  }
-
-  // Apps/CharacterSync/Interface/ConfigWindow.cs Draw, logged in with a main character set; the status line is
-  // CharacterSyncPlugin.Status after the hook went in at the title screen.
-  function charsyncBody(s) {
-    const lines = [
-      "Character Sync lets all your characters share one character's save data.",
-      "Log in on your main character and press the button below: from then on, every login uses that character's save data.",
-      "Your save files themselves are never changed.",
-      "A game restart is recommended after you change these settings.",
-      "Changes are saved as you make them.",
-    ];
-    const syncs = ["Sync Hotbars", "Sync Macros", "Sync Keybinds", "Sync Chatlog Settings", "Sync Character Settings", "Sync Keyboard Settings",
-      "Sync Gamepad Settings", "Sync Card Sets and Verminion Settings", "Sync HUD Layout (ADDON.DAT)"];
-    return lines.map((l) => `<div class="wrap">${esc(l)}</div>`).join("") +
-      `<div class="wrap" style="margin-top:6px">${esc(s.status)}</div><div class="sep"></div>` +
-      `<div>${check(true, "Enable syncing")}</div>` +
-      `<div class="row">${btn("Set save data to current character")}${btn("Clear main character")}</div>` +
-      `<div class="wrap">Currently set to ${esc(s.main)} (FFXIV_CHR${s.mainCid})</div>` +
-      `<div class="wrap" style="margin-top:6px">The logged in character is ${esc(s.current)} (FFXIV_CHR${s.currentCid})</div>` +
-      `<div class="row" style="margin-top:14px">Backups to keep: <span class="field" style="width:150px">${s.keep}</span></div>` +
-      `<div class="row">${btn("Open Backups Folder")}${s.oldBackups ? btn("Open old plugin's backups") : ""}</div>` +
-      syncs.map((n) => `<div>${check(true, n)}</div>`).join("") +
-      `<div class="sep"></div><div class="row">${btn("Close")}</div>`;
   }
 
   // Apps/Calc14/CalculatorWindow.cs: sub-display line, then ± and Copy (SmallButtons) left of the number, which is
@@ -298,42 +231,6 @@
       <div class="check on" style="margin-top:4px"><span class="box"></span><span>History</span></div>
       <div class="child">${c.history.length ? c.history.map((h) => `<div class="hist">${esc(h)}</div>`).join("") : `<div class="disabled">No calculations yet.</div>`}</div>
       ${button("", "Clear History").replace('<span class="g"></span>', "")}`;
-  }
-
-  // Apps/DataCompressor/Windows/MainWindow.cs, Preview tab after a scan (DrawStatus > DrawPreview > DrawModPlan >
-  // DrawTextureTable). Sizes are Units.Bytes of the .tex sizes TexFile.ChainBytes gives (80-byte header + full mip
-  // chain); reasons are Planner.Plan's strings. The plan list is a child of the remaining height.
-  function dcompBody(d) {
-    const plans = d.plans;
-    const changes = (p) => p.textures.filter((t) => t.after);
-    const saving = plans.reduce((n, p) => n + changes(p).reduce((m, t) => m + t.saving, 0), 0);
-    const kv = (k, v) => `<div class="kv"><span class="disabled">${esc(k)}</span><span>${esc(v)}</span></div>`;
-    const row = (p) => {
-      const n = changes(p).length;
-      const mb = changes(p).reduce((m, t) => m + t.saving, 0);
-      const label = n > 0 ? `${p.name}  -  ${d.bytes(mb)} from ${n} texture(s)` : `${p.name}  -  nothing to do`;
-      const head = `<div class="row tight">${btn("Compress...", "small" + (n ? "" : " dis"))}<span class="tree">${p.open ? "&#x25BE;" : "&#x25B8;"}</span><span class="pre">${esc(label)}</span></div>`;
-      if (!p.open) return head;
-      const tex = [...p.textures].sort((x, y) => (y.saving || 0) - (x.saving || 0) || x.rel.localeCompare(y.rel));
-      return head + `<div class="indent"><div>${check(false, "Never compress this mod")}</div>
-        <table class="itable"><tr><th>Skip</th><th>Texture</th><th>Role</th><th>Now</th><th>After</th><th>Why</th></tr>${tex.map((t) =>
-          `<tr><td><span class="check inline"><span class="box sm"></span></span></td><td>${esc(t.rel)}</td><td>${esc(t.role)}</td><td>${esc(t.now)}</td>` +
-          (t.after ? `<td class="green">${esc(t.after)}</td><td>${esc(`-${d.bytes(t.saving)}: ${t.why}`)}</td>` : `<td class="disabled">unchanged</td><td class="disabled">${esc(t.why)}</td>`) +
-          `</tr>`).join("")}</table></div>`;
-    };
-    return `<div class="wrap">${esc(`Scanned ${plans.length} mod(s): ${plans.reduce((n, p) => n + changes(p).length, 0)} texture(s) can shrink, saving ${d.bytes(saving)}.`)}</div>` +
-      tabbar(["Preview", "Backups (0)"], 0) +
-      section("Scan") +
-      `<div class="wrap">Scanning only reads. Each mod is compressed on its own, only after you confirm it, and every file replaced is backed up first.</div>` +
-      `<div class="row">${button("&#x1F455;&#xFE0E;", "Scan what I'm wearing")}${button("&#x2315;", "Scan all mods")}${btn("Clear list")}</div>` +
-      `<div class="row"><span class="field hint" style="width:200px">Find a mod</span>${combo("Choose one mod", null)}${btn("Scan this mod", "dis")}${btn("Refresh list", "small")}</div>` +
-      section("Preview") +
-      kv("Can shrink", `${plans.reduce((n, p) => n + changes(p).length, 0)} texture(s) in ${plans.filter((p) => changes(p).length).length} of ${plans.length} mod(s)`) +
-      kv("Disk saving", `${d.bytes(saving)} (video memory about ${d.bytes(saving)})`) +
-      `<div class="disabled" style="line-height:var(--line);margin-bottom:4px">Mod by mod: use the Compress button on a mod's row.</div>` +
-      `<div>${check(false, "Show mods with nothing to do")}</div>` +
-      `<div class="row"><span class="field hint" style="flex:1">Filter mods</span></div>` +
-      plans.filter((p) => changes(p).length).map(row).join(""); // Show mods with nothing to do is off
   }
 
   // Apps/OceanFishing/Windows/MainWindow.cs: heading, boarding line, StatusLine, the voyages table (Boarding 72 px,
@@ -362,60 +259,5 @@
       `<div class="row" style="margin-top:8px">${btn("Settings")}</div>`;
   }
 
-  // Apps/VenueLedger/MainWindow.cs, Ledger tab: DrawHeader (clock + TextDisabled summary, Separator), the tab bar,
-  // DrawLedger (##venuelist child 264 px | ##venueeditor child, both avail.Y - 44 high, bordered), DrawFooter.
-  // Every string in v comes from running the app's own Board / Travel / LedgerLink code (scratch harness).
-  function vlBody(v) {
-    const sec = (label) => `<div style="height:4px"></div><div style="line-height:var(--line)">${esc(label)}</div><div class="sep" style="margin:4px 0"></div>`;
-    const input = (val, w) => `<span class="input" style="width:${w}px"><span class="val">${esc(val)}</span><span class="pm">-</span><span class="pm">+</span></span>`;
-    const fld = (val, style, hint) => `<span class="field${hint ? " hint" : ""}" style="${style}">${esc(val)}</span>`;
-    const rowF = (label, body) => `<tr><td class="disabled">${esc(label)}</td><td>${body}</td></tr>`;
-    const ln = (body, cls) => `<div class="row"${cls ? ` style="${cls}"` : ""}>${body}</div>`;
-    const list = v.list.map((r, i) =>
-      `<div class="vl-sel${i === v.selected ? " on" : ""}">${esc(r[0])}</div>` +
-      `<div class="vl-ind disabled">${esc(r[1])}</div>${r[2] ? `<div class="vl-ind disabled">${esc(r[2])}</div>` : ""}<div style="height:4px"></div>`).join("");
-    const e = v.editor;
-    const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => check(e.days.includes(d), d)).join("");
-    const editor = sec("Venue") + `<table class="vl-fields">` +
-      rowF("Name", ln(fld(e.name, "flex:1") + check(e.favourite, "Favourite"))) +
-      rowF("Tags", ln(fld(e.tags, "flex:1"))) +
-      rowF("Location", ln(fld(e.location, "flex:1")) + ln(`<span>${esc(e.travel)}</span>${btn("Copy travel")}`)) +
-      rowF("Address", ln(combo(e.world, 150) + combo(e.district, 140) + input(e.ward, 64) + input(e.plot, 64)) +
-        ln(combo(e.kind, 110)) + `<div class="disabled wrap">${esc(e.addressHint)}</div>`) +
-      rowF("Website", ln(fld(e.website, "flex:1") + btn("Open") + btn("Copy"))) +
-      rowF("Discord", ln(fld(e.discord, "flex:1") + btn("Open") + btn("Copy"))) +
-      rowF("Opens", ln(fld(e.opens, "width:78px") + combo(e.zone, 272) + `<span class="disabled">${esc(e.length)}</span>`)) +
-      rowF("Closes", ln(fld(e.closes, "width:78px") + combo(e.zone, 272))) +
-      rowF("Days", ln(days + `<span class="disabled">${esc(e.daysLabel)}</span>`)) +
-      rowF("Schedule", `<div class="wrap pre" style="margin-bottom:0">${esc(e.schedule)}</div><div class="wrap">${esc(e.status)}</div>`) +
-      (e.doorbell ? rowF("Doorbell14", `<div class="wrap${e.doorbellHover ? " vl-hover" : ""}">${esc(e.doorbell)}</div>`) : "") +
-      rowF("Notes", `<div class="field multi" style="height:84px">${esc(e.notes)}</div>`) +
-      `</table>`;
-    return `<div class="row" style="margin-bottom:2px"><span>${esc(v.clock)}</span><span class="disabled pre">${esc(v.header)}</span></div><div class="sep" style="margin-bottom:4px"></div>` +
-      tabbar(["Ledger", "Board", "Export", "Import", "Settings"], 0) +
-      `<div class="vl-panes" style="height:${v.paneHeight}px">` +
-        `<div class="ichild vl-list" style="width:264px">${sec("Ledger")}` +
-          `<div class="row">${fld("filter (name, location, tag)", "flex:1", true)}</div>` +
-          `<div class="row">${combo("All venues", null)}${combo("Ledger order", null)}</div>` +
-          `<div class="row">${combo("any tag", null)}</div>${list}</div>` +
-        `<div class="ichild vl-editor vl-scroll">${editor}</div>` +
-      `</div>` +
-      `<div style="height:4px"></div><div class="sep"></div>` +
-      `<div class="row">${btn("New venue", "w120")}${btn("Duplicate", "w100")}${btn("Delete", "w80")}${v.flash ? `<span>${esc(v.flash)}</span>` : ""}</div>`;
-  }
-
-  // An ImGui child with default flags scrolled to scrollTop: its scrollbar thumb is client^2 / scrollHeight, placed by the scroll ratio.
-  function scrollChild(el, scrollTop) {
-    el.scrollTop = scrollTop;
-    const max = el.scrollHeight - el.clientHeight;
-    if (max <= 0) return;
-    const sb = document.createElement("div");
-    sb.className = "scrollbar";
-    const h = (el.clientHeight * el.clientHeight) / el.scrollHeight;
-    sb.style.height = `${h}px`;
-    sb.style.top = `${el.scrollTop + (el.scrollTop / max) * (el.clientHeight - h)}px`;
-    el.appendChild(sb);
-  }
-
-  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, quillBody, keylockBody, charsyncBody, dcompBody, ofishBody, isbBody, vlBody, scrollChild, icon, esc, section, sw, button, btn, check, combo };
+  window.KH = { APPS, SAMPLE, BLOCKED, home, appsPage, settingsPage, appPage, calcBody, keylockBody, ofishBody, isbBody, icon, esc, section, sw, button, btn, check, combo };
 })();
