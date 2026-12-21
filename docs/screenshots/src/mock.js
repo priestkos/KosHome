@@ -7,19 +7,23 @@
   const APPS = [
     { id: "Aetherpath", name: "Aetherpath", summary: "Prices every way to get where you're going - and tells you where your free and favored slots earn the most gil.", commands: "/aetherpath, /ap", settings: true },
     { id: "Calc14", name: "Calc14", summary: "A fast, pretty calculator.", commands: "/calc", settings: false },
-    { id: "Dalamud.CharacterSync", name: "Character Sync", summary: "Every character uses your main character's hotbars, macros, keybinds and settings.", commands: "/csync", settings: true },
-    { id: "DataCompressor", name: "DataCompressor", summary: "Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces.", commands: "/dcomp", settings: true },
     { id: "FrontlineAdvisor", name: "FrontlineAdvisor", summary: "Who is winning, who to hit, who is about to matter.", commands: "/fla", settings: true },
     { id: "GateAlert", name: "Gate Alert", summary: "Yells at you the moment your GATE opens in the Gold Saucer.", commands: "/gatealert, /gatetest", settings: true },
     { id: "InventorySearchBar", name: "Inventory Search Bar", summary: "A search box on your inventory, saddlebag, retainer and armoury windows; what doesn't match goes dark.", commands: "/isb", settings: true },
     { id: "KeyLock", name: "KeyLock", summary: "Moves movement off WASD and jump off Space on demand, and puts them back.", commands: "/keylock", settings: false },
     { id: "NameplateOffset", name: "Nameplate Offset", summary: "Raise or lower the nameplate above a character's head.", commands: "/npoffset", settings: false },
     { id: "OceanFishing", name: "Ocean Fishing", summary: "Both ships' next voyage and what it's worth; on the boat, what bites, on what, right now.", commands: "/ofish", settings: true },
-    { id: "Quill14", name: "Quill14", summary: "Roleplay posts: smart splitting, markup, templates and paced sending to Say, Party, Tell or Reply.", commands: "/quill", settings: true },
-    { id: "VenueLedger", name: "VenueLedger", summary: "Every venue you know, on one clock.", commands: "/venue", settings: false },
     { id: "WorldClock14", name: "WorldClock14", summary: "A home-screen widget: your timezones live, click one to copy it for chat. /tz converts any time.", commands: "/tz, /tzconfig", settings: true, widget: true },
   ];
-  const DEFAULT_QUICK = ["Calc14", "Quill14", "Aetherpath", "WorldClock14"]; // Configuration.DefaultQuickApps
+  // Apps that left KosHome (now their own plugins). Not in any list, count or quick launcher; kept only so the old
+  // scenes 07, 09, 10 and 13 (no longer rendered) still resolve their header name and icon.
+  const MOVED_OUT = [
+    { id: "Dalamud.CharacterSync", name: "Character Sync", summary: "Every character uses your main character's hotbars, macros, keybinds and settings.", commands: "/csync", settings: true },
+    { id: "DataCompressor", name: "DataCompressor", summary: "Shrinks your Penumbra mods' textures after a preview, and backs up every file it replaces.", commands: "/dcomp", settings: true },
+    { id: "Quill14", name: "Quill14", summary: "Roleplay posts: smart splitting, markup, templates and paced sending to Say, Party, Tell or Reply.", commands: "/quill", settings: true },
+    { id: "VenueLedger", name: "VenueLedger", summary: "Every venue you know, on one clock.", commands: "/venue", settings: false },
+  ];
+  const DEFAULT_QUICK = ["Calc14", "Aetherpath", "WorldClock14"]; // Configuration.DefaultQuickApps
 
   // The sample world every scene shares: 2026-11-17 16:00 UTC, local zone IST.
   // Eorzea time from Motion.EorzeaTime (ms * 144 / 7 / 1000): 13:42, so the sun glyph (6 <= hour < 18).
@@ -33,7 +37,7 @@
 
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const icon = (id) => ICON_DIR + id + ".png";
-  const app = (id) => APPS.find((a) => a.id === id);
+  const app = (id) => APPS.find((a) => a.id === id) || MOVED_OUT.find((a) => a.id === id);
 
   // MainWindow.Fit: the label cut with "..." when wider than the tile.
   const ctx = document.createElement("canvas").getContext("2d");
@@ -167,7 +171,7 @@
       </div>`;
     }).join("");
     return tablet({ ...opts, scroll: true, toast: st.toast },
-      section("Apps", `${running}/${APPS.length}`) + cards + `<div class="scrollbar" style="height:${opts.thumb || 150}px"></div>`, "apps");
+      section("Apps", `${running}/${APPS.length}`) + cards + (opts.thumb === 0 ? "" : `<div class="scrollbar" style="height:${opts.thumb || 150}px"></div>`), "apps");
   }
 
   // ------------------------------------------------------------ settings page
@@ -176,8 +180,9 @@
     const pct = opts.opacity ?? 85;
     const grabX = ((pct - 20) / (100 - 20)) * (240 - 12); // SliderFloat(Opacity, MinOpacity*100 .. 100)
     const quick = APPS.map((a) => `<div class="check${st.quick.includes(a.id) ? " on" : ""}"><span class="box"></span><img src="${icon(a.id)}"><span>${esc(a.name)}</span></div>`).join("");
-    // The settings page scrolls (##page has default flags); with thirteen apps the shortcut list runs past the tablet.
-    return tablet({ ...opts, scroll: true, toast: st.toast },
+    // The settings page scrolls (##page has default flags) once the shortcut list runs past the tablet; opts.thumb is
+    // the measured client^2 / scrollHeight, 0 when it fits (no scrollbar).
+    return tablet({ ...opts, scroll: opts.thumb !== 0, toast: st.toast },
       section("Window", "01") +
       `<div class="row"><div class="slider"><span class="grab" style="left:${grabX}px"></span>${pct}%</div><span>Opacity</span><span class="help">(?)</span></div>` +
       `<div class="row">${sw(opts.frosted ?? true, "Frosted glass")}</div>` +
@@ -187,7 +192,7 @@
       section("Quick launcher", "03") +
       `<div class="disabled" style="margin-bottom:4px">The collapsed bar (the arrows, top left) shows these apps.</div>` +
       quick +
-      `<div style="margin-top:6px">${button("&#x21B6;", "Reset look")}</div>` + `<div class="scrollbar" style="height:${opts.thumb || 496}px"></div>`, "settings");
+      `<div style="margin-top:6px">${button("&#x21B6;", "Reset look")}</div>` + (opts.thumb === 0 ? "" : `<div class="scrollbar" style="height:${opts.thumb || 496}px"></div>`), "settings");
   }
 
   // ------------------------------------------------------------ app page (an app's window inside the tablet)

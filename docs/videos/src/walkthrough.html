@@ -23,13 +23,12 @@
     <div id="scenes"></div>
     <div class="video-caption" id="caption"></div>
     <script src="../../screenshots/src/mock.js"></script>
-    <script src="../../screenshots/src/venueledger.js"></script>
     <script>
-      const S = { disabled: ["FrontlineAdvisor", "NameplateOffset", "VenueLedger"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Quill14"] };
-      const On = { ...S, disabled: S.disabled.filter((id) => id !== "VenueLedger") }; // after the switch in beat 2
+      const S = { disabled: ["FrontlineAdvisor", "KeyLock", "NameplateOffset"], status: { GateAlert: KH.BLOCKED("GateAlert") }, open: ["Calc14"] };
+      const On = { ...S, disabled: S.disabled.filter((id) => id !== "KeyLock") }; // after the switch in beat 2
       const at = { left: 110, top: 20 };
       // Configuration.DefaultQuickApps, drawn in catalog order (MainWindow.DrawLauncher).
-      const quick = KH.APPS.filter((a) => ["Calc14", "Quill14", "Aetherpath", "WorldClock14"].includes(a.id));
+      const quick = KH.APPS.filter((a) => ["Calc14", "Aetherpath", "WorldClock14"].includes(a.id));
       const launcher =
         `<div class="launcher" style="left:110px;top:60px">
           <div class="round">&#x2922;</div>
@@ -39,17 +38,16 @@
 
       const beats = [
         { start: 0.0, end: 2.9, caption: "Home: the clock card, the WorldClock14 widget and every app that is switched on",
-          html: KH.home({ ...at, width: 500 }, S), // 500 wide: five columns, so the nine icons fit in two rows
-          note: "FrontlineAdvisor, Nameplate Offset and VenueLedger are switched off, so Home leaves them out." },
-        { start: 2.5, end: 5.4, caption: "Apps page: a switch per app; switch VenueLedger on and it is back on Home",
-          html: KH.appsPage({ ...at, thumb: "fit" }, { ...On, toast: { id: "VenueLedger", text: "switched on" } }), scroll: "bottom", // the bottom of the list: Ocean Fishing to WorldClock14
-          note: "The island says what just happened: VenueLedger switched on." },
-        { start: 5.0, end: 7.9, caption: "Tap an icon: the app opens inside the tablet - VenueLedger, with Doorbell14's opens at this venue",
-          html: KH.appPage({ left: 20, top: 20, width: 1000, height: 680, toast: { id: "VenueLedger", text: "opened" } }, "VenueLedger",
-            KH.vlBody({ ...VL_SAMPLE, paneHeight: 0 })), vl: true, noteClass: "side",
-          note: "Header: Home (the app stays open), the app, close. The Doorbell14 row is drawn only while Doorbell14 is loaded." },
+          html: KH.home({ ...at, width: 500 }, S), // 500 wide: five columns, so the five icons fit in one row
+          note: "FrontlineAdvisor, KeyLock and Nameplate Offset are switched off, so Home leaves them out." },
+        { start: 2.5, end: 5.4, caption: "Apps page: a switch per app; switch KeyLock on and it is back on Home",
+          html: KH.appsPage({ ...at, thumb: "fit" }, { ...On, toast: { id: "KeyLock", text: "switched on" } }), scroll: "bottom", // the bottom of the list: Inventory Search Bar to WorldClock14
+          note: "The island says what just happened: KeyLock switched on." },
+        { start: 5.0, end: 7.9, caption: "Tap an icon: the app opens inside the tablet - KeyLock, with Swap, Restore and Status in chat",
+          html: KH.appPage({ ...at, height: 440, toast: { id: "KeyLock", text: "opened" } }, "KeyLock", KH.keylockBody("This character: normal binds.")),
+          note: "Header: Home (the app stays open), the app, close. The line above the buttons says whether this character is swapped." },
         { start: 7.5, end: 10.4, caption: "KosHome Settings: opacity, frosted glass, glow wallpaper, animations, shortcuts",
-          html: KH.settingsPage(at, S), note: "Also the cog in /xlplugins." },
+          html: KH.settingsPage({ ...at, thumb: 0 }, On), note: "Also the cog in /xlplugins." }, // nine apps: the page fits, no scrollbar
         { start: 10.0, end: 12.6, caption: "Quick launcher: the arrows fold the tablet into a bar of shortcuts",
           html: launcher, note: "A shortcut opens its app and unfolds the tablet." },
         { start: 12.2, end: 15.0, caption: "Every app switched off: Home points you to the Apps page",
@@ -63,12 +61,6 @@
         el.id = `scene${i + 1}`;
         el.innerHTML = b.html + `<div class="note${b.noteClass ? " " + b.noteClass : ""}">${KH.esc(b.note)}</div>`;
         root.appendChild(el);
-        if (b.vl) {
-          // as in the still: the panes are avail.Y - 44 high, the editor scrolled past its "Venue" heading
-          const page = el.querySelector(".page"), panes = el.querySelector(".vl-panes"), ed = el.querySelector(".vl-editor");
-          panes.style.height = `${page.getBoundingClientRect().bottom - panes.getBoundingClientRect().top - 44}px`;
-          KH.scrollChild(ed, ed.querySelector(".vl-fields tr").getBoundingClientRect().top - ed.getBoundingClientRect().top - 4);
-        }
         if (b.scroll) {
           const pg = el.querySelector(".page");
           pg.scrollTop = b.scroll === "bottom" ? pg.scrollHeight - pg.clientHeight : b.scroll;

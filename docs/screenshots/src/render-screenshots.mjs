@@ -13,13 +13,9 @@ const scenes = [
   { html: "04-settings.html", png: "04-settings.png" },
   { html: "05-app-calc14.html", png: "05-app-calc14.png" },
   { html: "06-app-aetherpath-settings.html", png: "06-app-aetherpath-settings.png" },
-  { html: "07-app-quill14.html", png: "07-app-quill14.png" },
   { html: "08-app-keylock.html", png: "08-app-keylock.png" },
-  { html: "09-app-charactersync.html", png: "09-app-charactersync.png" },
-  { html: "10-app-datacompressor.html", png: "10-app-datacompressor.png" },
   { html: "11-app-oceanfishing.html", png: "11-app-oceanfishing.png" },
   { html: "12-app-inventorysearchbar.html", png: "12-app-inventorysearchbar.png" },
-  { html: "13-app-venueledger.html", png: "13-app-venueledger.png" },
 ];
 
 await mkdir(outDir, { recursive: true });
