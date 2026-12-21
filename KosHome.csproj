@@ -1,7 +1,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <Version>1.0.0</Version>
-    <Description>One home for the PriestKos plugin tools: Aetherpath, Calc14, Character Sync, DataCompressor, FrontlineAdvisor, GateAlert, Inventory Search Bar, KeyLock, NameplateOffset, Ocean Fishing, Quill14, VenueLedger and WorldClock14 as apps you switch on and off from one window.</Description>
+    <Description>One home for the PriestKos plugin tools: Aetherpath, Calc14, FrontlineAdvisor, GateAlert, Inventory Search Bar, KeyLock, NameplateOffset, Ocean Fishing and WorldClock14 as apps you switch on and off from one window.</Description>
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <LangVersion>latest</LangVersion>
@@ -29,6 +29,11 @@
     <!-- App tiles: each original plugin's icon, 128 px -->
     <EmbeddedResource Include="Assets\Apps\*.png" LogicalName="apps.%(Filename).png" />
     <EmbeddedResource Remove="Assets\Apps\Wardrobe14.png" />  <!-- app removed 2026-12-03; tile kept in the repo -->
+    <!-- apps split out into their own plugins 2026-12-21 (CharacterSync14, DataCompressor, Quill14, VenueLedger); tiles kept in the repo -->
+    <EmbeddedResource Remove="Assets\Apps\Dalamud.CharacterSync.png" />
+    <EmbeddedResource Remove="Assets\Apps\DataCompressor.png" />
+    <EmbeddedResource Remove="Assets\Apps\Quill14.png" />
+    <EmbeddedResource Remove="Assets\Apps\VenueLedger.png" />
     <!-- Ocean Fishing: generated route and fish data (item ids only; names come from the game) -->
     <EmbeddedResource Include="Apps\OceanFishing\Data\ocean-fishing.json" LogicalName="oceanfishing.data.json" />
     <!-- Dalamud shows a dev plugin's icon from images/icon.png beside the DLL -->
@@ -36,12 +41,5 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Visible>false</Visible>
     </Content>
-    <Content Include="Apps\Quill14\Data\words.txt.gz" Link="Data\words.txt.gz">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Visible>false</Visible>
-    </Content>
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Penumbra.Api" Version="5.19.2" />
   </ItemGroup>
 </Project>

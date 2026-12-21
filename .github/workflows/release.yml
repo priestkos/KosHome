@@ -185,8 +185,8 @@ jobs:
             $dllEntries = @($archive.Entries | Where-Object { $_.Name -like '*.dll' })
             if ($dllEntries.Count -eq 0) { throw 'No plugin .dll found inside latest.zip' }
 
-            # The zip also carries dependency DLLs (Penumbra.Api, Luna, Microsoft.Extensions.*, System.IO.Hashing), so the
-            # plugin DLL must be picked by name, never "first DLL".
+            # The zip carried dependency DLLs while DataCompressor was an app (Penumbra.Api and its dependencies); the
+            # plugin DLL is still picked by name, never "first DLL", so a dependency added later cannot be shipped as it.
             $assemblyBase = 'KosHome'
             $preferredDll = "$assemblyBase.dll"
             $dllEntry = $dllEntries | Where-Object { $_.Name -eq $preferredDll } | Select-Object -First 1

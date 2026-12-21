@@ -15,7 +15,7 @@ public class NoNetworkTests
 
     private static (List<string> Types, List<string> Strings) Read()
     {
-        // shortcut: scans KosHome.dll only, not the bundled Penumbra/Luna DLLs; extend if a new dependency ships.
+        // shortcut: scans KosHome.dll only; the zip ships no other DLL since DataCompressor (Penumbra.Api) left. Extend if a dependency ships.
         using var pe = new PEReader(File.OpenRead(typeof(AppCatalog).Assembly.Location));
         var md = pe.GetMetadataReader();
         var types = md.TypeReferences.Select(h => md.GetTypeReference(h))
@@ -30,8 +30,8 @@ public class NoNetworkTests
     public void ScannerSeesReferencesAndStrings()
     {
         var (types, strings) = Read();
-        Assert.Contains("FFXIVClientStructs.FFXIV.Client.UI.UIModule", types); // control: Quill14's chat send is visible
-        Assert.Contains(strings, s => s.Contains("discord.gg", StringComparison.Ordinal));
+        Assert.Contains("FFXIVClientStructs.FFXIV.Client.UI.UIModule", types); // control: Inventory Search Bar's UIModule read is visible
+        Assert.Contains(strings, s => s.Contains("/koshome", StringComparison.Ordinal)); // control: the command name (was VenueLedger's discord.gg, gone with it)
     }
 
     [Fact]

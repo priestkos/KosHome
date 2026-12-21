@@ -179,12 +179,12 @@ public class ConfigurationTests
     [Fact]
     public void OldConfigWithoutTheLookFieldsGetsDefaults()
     {
-        var c = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>("""{ "Version": 1, "DisabledApps": ["Quill14"], "Frosted": false }""")!;
+        var c = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>("""{ "Version": 1, "DisabledApps": ["KeyLock"], "Frosted": false }""")!;
         Assert.False(c.Frosted);
         Assert.Equal(Configuration.DefaultOpacity, c.Opacity);
         Assert.True(c.Animations && c.Wallpaper);
         Assert.True(c.Sanitize()); // only the quick launcher's shortcuts were missing
-        Assert.Equal(["Quill14"], c.DisabledApps);
+        Assert.Equal(["KeyLock"], c.DisabledApps);
         Assert.False(c.Sanitize());
     }
 }

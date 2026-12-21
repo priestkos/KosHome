@@ -31,7 +31,7 @@ public sealed class Configuration : IPluginConfiguration
     /// because the JSON reader adds a saved list onto an initialised one and a removed shortcut would come back.</summary>
     public HashSet<string>? QuickApps { get; set; }
 
-    public static readonly string[] DefaultQuickApps = ["Calc14", "Quill14", "Aetherpath", "WorldClock14"];
+    public static readonly string[] DefaultQuickApps = ["Calc14", "Aetherpath", "WorldClock14"];
 
     /// <summary>Puts a hand-edited or damaged value back in range; true when something changed.</summary>
     public bool Sanitize()
