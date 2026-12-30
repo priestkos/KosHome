@@ -9,29 +9,6 @@ as **apps** you switch on and off from one window, laid out like a tablet: a hom
 
 > **No support will be provided. This software is to be used as is, without warranty of any kind.**
 
-## Screenshots
-
-These images are **mock-ups** (HTML rendered to PNG). They are not real in-game captures and do not show the actual FFXIV client UI.
-
-| | |
-| --- | --- |
-| ![Home mock-up](docs/screenshots/01-home.png) | **Home** — clock card, WorldClock14 widget, an icon per app that is on. Three of the nine apps are off and not shown; Gate Alert is dimmed (its old plugin is still loaded) and Calc14's window is open (tablet resized wider). |
-| ![Apps page mock-up](docs/screenshots/02-apps-page.png) | **Apps page** — a switch per app, Open/Close, Settings, and why an app is not running. |
-| ![Home with every app off mock-up](docs/screenshots/03-home-all-off.png) | **Every app switched off** — Home shows only the hint; the clock card counts 0 of 9 running. |
-| ![KosHome Settings mock-up](docs/screenshots/04-settings.png) | **KosHome Settings** — look, motion and the quick launcher's shortcuts. |
-| ![Calc14 inside the tablet mock-up](docs/screenshots/05-app-calc14.png) | **An app inside the tablet** — Calc14 under the app header: the result with ± and Copy, the keys, and the saved history. |
-| ![Aetherpath settings tab mock-up](docs/screenshots/06-app-aetherpath-settings.png) | **Window tabs** — Aetherpath's main and settings windows as tabs; the settings page (free and favored destinations, travel options to price) scrolls (tablet resized wider). |
-| ![KeyLock inside the tablet mock-up](docs/screenshots/08-app-keylock.png) | **KeyLock** — Swap, Restore and Status in chat, and whether this character is swapped (tablet resized shorter). |
-| ![Ocean Fishing inside the tablet mock-up](docs/screenshots/11-app-oceanfishing.png) | **Ocean Fishing** — both ships' next voyages with their stops and what each is worth. |
-| ![Inventory Search Bar inside the tablet mock-up](docs/screenshots/12-app-inventorysearchbar.png) | **Inventory Search Bar** — the open inventory windows and how many items match in each, the search syntax and Settings (tablet resized shorter); beside it, a plain stand-in inventory with the search box on top and the slots that don't match dimmed. |
-
-### Mock-up video
-
-A short **mock-up** walkthrough (not real gameplay) cross-fades through Home, the Apps page (KeyLock switched on), KeyLock inside the tablet (Swap, Restore, Status in chat), KosHome Settings, the quick launcher (Calc14, Aetherpath, WorldClock14) and Home with every app off, with captions. The gold **Mock-up** label stays visible for the whole clip.
-
-- [mockup-walkthrough.mp4](docs/videos/mockup-walkthrough.mp4) (H.264, 1280×720, ~15 s)
-- [mockup-walkthrough.gif](docs/videos/mockup-walkthrough.gif) (preview)
-
 ## What it does
 
 | App | What it does |
